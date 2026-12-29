@@ -31,9 +31,9 @@ function toast(text, act, ms = 4500) { const t = h('div.toast.gl', {}, h('span',
 
 /* ---------- state ---------- */
 const code = location.pathname.match(/^\/r\/([a-z0-9]{10})$/)?.[1];
-export const S = { id: null, home: false, name: mem.get('name', ''), people: new Map(), mic: true, cam: true, panel: null, chat: [], unread: 0, notes: '', photos: [], shot: 0, screen: null, media: null, queue: [], party: null, game: null, room: {}, skew: 0, joined: 0, voice: mem.get('voice', 1), vol: mem.get('vol', .5), duck: mem.get('duck', true), steer: false, saver: 'auto', weak: false, spot: null, ui: { bg: 'calm', own: null, dim: 45, accent: '', faces: 'beside', size: 'm', hide: true, trim: true, gest: false, see: true, aim: '', look: { filter: 'none', refine: 0, scene: 'none' } } };
+export const S = { id: null, home: false, name: mem.get('name', ''), people: new Map(), mic: true, cam: true, panel: null, chat: [], unread: 0, notes: '', photos: [], shot: 0, screen: null, media: null, queue: [], party: null, game: null, room: {}, skew: 0, joined: 0, voice: mem.get('voice', 1), vol: mem.get('vol', .5), duck: mem.get('duck', true), steer: false, saver: 'auto', weak: false, spot: null, ui: { bg: 'calm', own: null, dim: 45, accent: '', faces: 'top', size: 'm', v: 2, hide: true, trim: true, gest: false, see: true, aim: '', look: { filter: 'none', refine: 0, scene: 'none' } } };
 const saveUi = () => { mem.set(code ? 'ui.' + code : 'ui', { ...S.ui, own: undefined, look: { ...S.ui.look, own: undefined } }); };
-const FRESH = JSON.parse(JSON.stringify({ ...S.ui, own: null })); { const u = { ...mem.get('ui', {}), ...(code && mem.get('ui.' + code, {})) }; Object.assign(S.ui, u, { look: { ...S.ui.look, ...u.look }, own: null }); }
+const FRESH = JSON.parse(JSON.stringify({ ...S.ui, own: null })); { const u = { ...mem.get('ui', {}), ...(code && mem.get('ui.' + code, {})) }; if (Object.keys(u).length && !u.v) { u.v = 2; if (u.faces === 'beside') u.faces = 'top'; } Object.assign(S.ui, u, { look: { ...S.ui.look, ...u.look }, own: null }); }
 const wallKey = 'own-wall' + (code ? ':' + code : '');
 /* the rooms you know, kept on this laptop */
 const roomsAll = () => mem.get('rooms', []), roomOf = (c) => roomsAll().find((x) => x.code === c), roomSet = (c, o) => { mem.set('rooms', roomsAll().map((x) => (x.code === c ? { ...x, ...o } : x))); keepRooms({ set: { code: c, ...o } }); }, roomCut = (c) => { mem.set('rooms', roomsAll().filter((x) => x.code !== c)); keepRooms({ cut: c }); }, roomAdd = (o) => (roomOf(o.code) ? roomSet(o.code, o) : (mem.set('rooms', [...roomsAll(), { key: null, name: '', pin: false, at: 0, ...o }]), keepRooms({ set: o })));
@@ -137,7 +137,7 @@ const put = (el, b, on = true) => {
 const SIZE = { s: 170, m: 236, l: 320 };
 export function layout() {
   const view = root.dataset.view, playing = view === 'room' && play.showing(), watching = view === 'room' && !playing && (S.screen || S.media?.mode === 'watch'), small0 = innerWidth < 760, big = (watching || playing) && !small0;
-  root.toggleAttribute('data-theatre', big); root.toggleAttribute('data-gaming', !!playing);
+  root.toggleAttribute('data-theatre', big); root.toggleAttribute('data-gaming', !!playing); root.toggleAttribute('data-film', big && !playing);
   const A = $('#area'), W = A.clientWidth, H = A.clientHeight, small = W < 760;
   const list = [...[...tiles.values()].filter((t) => t.id !== 'me'), tiles.get('me')].filter(Boolean), n = list.length;
   const st = $('#stage'), sp_ = $('#strip'), pn = $('#panel'), gb = $('#gameBox'), song = view === 'room' && !watching && S.media, open = view === 'room' && S.panel, ar = S.screen || S.media?.kind === 'file' ? S.ar || AR : AR;
@@ -146,17 +146,24 @@ export function layout() {
     const w = Math.min(620, W, (H - 110) * AR), y = Math.max(0, (H - w / AR - 100) / 2); T = [[(W - w) / 2, y, w, w / AR]];
     Object.assign($('#door').style, { top: A.offsetTop + y + w / AR + 14 + 'px', width: w + 'px' });
   } else if (big) {
-    const f = S.ui.faces, want = open ? 336 : f === 'beside' ? SIZE[S.ui.size] : 0;
+    const f = playing && S.ui.faces === 'top' ? 'beside' : S.ui.faces; 
+    if (f === 'top') {
+      // faces in a row above, the picture below them, buttons at the bottom like in a normal call
+      const pw = open ? Math.min(400, W * .34) : 0, w0 = W - (pw ? pw + GAP : 0), th = Math.min(H * { s: .17, m: .24, l: .31 }[S.ui.size], (w0 - GAP * (n - 1)) / n / AR), tw = th * AR, room = H - th - GAP, w = Math.min(w0, room * ar), hh = w / ar, all = th + GAP + hh, y0 = (H - all) / 2, x0 = (w0 - n * tw - (n - 1) * GAP) / 2;
+      T = list.map((_, i) => [x0 + i * (tw + GAP), y0, tw, th]); stage = [(w0 - w) / 2, y0 + th + GAP, w, hh]; if (open) panel = [w0 + GAP, 0, pw, H]; const sH = S.screen && !S.player?.dur ? 62 : 84; strip = [stage[0], stage[1] + hh - sH, w, sH];
+    } else {
+    const want = open ? 336 : f === 'beside' ? SIZE[S.ui.size] : 0;
     let w = W - (want ? want + GAP : 0), hh = H; if (!playing) { w = Math.min(w, H * ar); hh = w / ar; }
     const sw = want ? Math.min(W - w - GAP, open ? 460 : 420) : 0, x = playing ? 0 : (W - w - (want ? GAP + sw : 0)) / 2, y = (H - hh) / 2, box = [x, y, w, hh];
     if (playing) game = box; else stage = box;
     const sx = x + w + GAP;
     // with faces beside the picture, the buttons live under them and never cover it
-    if (sw >= 226 && H > 420) dock = 122; root.style.setProperty('--dx', A.offsetLeft + sx + 'px'); root.style.setProperty('--dw', sw + 'px');
+    if (playing && sw >= 226 && H > 420) dock = 122; root.style.setProperty('--dx', A.offsetLeft + sx + 'px'); root.style.setProperty('--dw', sw + 'px');
     if (open) { const cols = n > 1 ? 2 : 1, tw = f === 'hide' ? 0 : cols === 1 ? Math.min(sw, 260) : (sw - GAP) / 2, th = tw / AR, rows = Math.ceil(n / cols), y0 = playing ? 0 : 42, used = y0 + (f === 'hide' ? 0 : rows * (th + GAP)); T = list.map((_, i) => [sx + (cols === 1 ? (sw - tw) / 2 : (i % 2) * (tw + GAP)), y0 + Math.floor(i / 2) * (th + GAP), Math.max(1, tw), Math.max(1, th)]); panel = [sx, used, sw, H - used - dock]; hidden = f === 'hide'; }
     else if (f === 'beside') T = fit(n, sx, 0, sw, H - dock);
     else { const tw = SIZE[S.ui.size] * .92, th = tw / AR, c = S.ui.corner || 'br', bx = c[1] === 'r' ? x + w - tw - 16 : x + 16; T = list.map((_, i) => [bx, c[0] === 'b' ? y + hh - 16 - th - (n - 1 - i) * (th + 10) : y + 16 + i * (th + 10), tw, th]); hidden = f === 'hide'; pip = true; }
     if (watching) { const sH = S.screen && !S.player?.dur ? 62 : 84; strip = [x, y + hh - sH, w, sH]; }
+    }
   } else if ((watching || playing) && small) {
     const h1 = playing ? H * (open ? .5 : .74) : Math.min(W / ar, H * .42), th = Math.min(84, H * .14); if (playing) game = [0, 0, W, h1]; else { stage = [0, 0, W, h1]; strip = [0, h1 + 8, W, 88]; } const y = h1 + (playing ? 8 : 104);
     T = open ? fit(n, 0, y, W, th) : fit(n, 0, y, W, H - y); if (open) panel = [0, y + th + 8, W, H - y - th - 8];
@@ -222,9 +229,9 @@ function bar() {
 }
 const morePop = () => pop('more', h('div.grid', {}, MORE.map(([k, n, ic]) => h('button.app', { id: 'm-' + k, onclick: () => { shut(); openPanel(S.panel === k ? null : k); } }, icon(ic || k), h('span', {}, n)))), h('div.faces', {}, [['heart', 'Love', '#f0607a'], ['star', 'Star', '#e2a92f'], ['party', 'Celebrate', '#38a4d8'], ['wow', 'Wow', '#8b7bff']].map(([k, n, c]) => h('button', { 'aria-label': n, title: n, style: 'color:' + c, onclick: () => send('react', { kind: k }) }, icon(k)))));
 const looksPop = () => pop('looks', h('div.scrolly', {}, looksUi(true)));
-function pop(cls, ...kids) { const old = $('.pop'); if (old) { const same = old.dataset.k === cls; old.remove(); if (same) return null; } const p = h('section.pop.gl' + (cls === 'invite' ? '.right' : ''), { role: 'dialog' }, ...kids); p.dataset.k = cls; $('#pops').append(p); return p; }
+function pop(cls, ...kids) { const old = $('.pop'); if (old) { const same = old.dataset.k === cls; old.remove(); if (same) return null; } const p = h('section.pop.gl' + (cls === 'invite' || cls === 'me' ? '.right' : ''), { role: 'dialog' }, ...kids); p.dataset.k = cls; $('#pops').append(p); return p; }
 const shut = () => $('.pop')?.remove();
-addEventListener('pointerdown', (e) => { if (!e.target.closest('.pop,#b-share,#b-more,#b-looks,#invite,.hint')) shut(); });
+addEventListener('pointerdown', (e) => { if (!e.target.closest('.pop,#b-share,#b-more,#b-looks,#meBtn,.hint')) shut(); });
 addEventListener('keydown', (e) => { if (e.key === 'Escape') shut(); });
 
 /* ---------- sharing a tab, window or screen ---------- */
@@ -238,7 +245,7 @@ function sharePop() {
 async function startShare(surface) {
   try {
     capture = window.CaptureController ? new CaptureController() : null;
-    const st = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: surface, frameRate: { ideal: 30 } }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: surface === 'browser' }, systemAudio: 'include', surfaceSwitching: 'include', selfBrowserSurface: 'exclude', ...(capture && { controller: capture }) });
+    const st = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: surface, width: { ideal: 3840, max: 3840 }, height: { ideal: 2160, max: 2160 }, frameRate: { ideal: 30, max: 60 } }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: surface === 'browser' }, systemAudio: 'include', surfaceSwitching: 'include', selfBrowserSurface: 'exclude', ...(capture && { controller: capture }) });
     try { capture?.setFocusBehavior?.('no-focus-change'); } catch {}
     stopShare(true); shared = st; const v = st.getVideoTracks()[0], a = st.getAudioTracks()[0];
     v.contentHint = 'motion'; v.onended = () => stopShare(); mesh.set(SHARE_VIDEO, v); mesh.set(SHARE_AUDIO, a);
@@ -378,7 +385,10 @@ function goFull(on = !document.fullscreenElement) { if (!on) return document.ful
 document.addEventListener('fullscreenchange', () => { const on = !!document.fullscreenElement; root.toggleAttribute('data-full', on); $('#full').setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen'); $('#whole').setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen'); layout(); if (on && !mem.get('fulltip')) { mem.set('fulltip', 1); toast('Double tap again, or press Esc, to come back.'); } });
 $('#area').addEventListener('dblclick', (e) => { if (!e.target.closest('button,input,textarea,a,#panel,#strip,#gameBox')) goFull(); });
 { let last = null, at = 0; addEventListener('keydown', (e) => { const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'range'; if (typing || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return; if (e.key === 'f' && e.target !== touch) return goFull(); if (!e.key.startsWith('Arrow') || root.hasAttribute('data-gaming') || e.target.type === 'range' || e.target === touch) return void (last = null); if (last === e.key && Date.now() - at < 380) { last = null; goFull(); } else { last = e.key; at = Date.now(); } }); }
-$('#meBtn').onclick = () => profile();
+// everything that used to sit in the top bar, behind your picture
+const mePop = () => pop('me', h('h2', {}, me?.name || 'You'), code && S.home && root.dataset.view === 'room' && h('button.opt', { onclick: () => { shut(); invitePop(); } }, icon('person'), h('b', {}, 'Invite')), h('button.opt', { onclick: () => { shut(); goFull(); } }, icon('full'), h('b', {}, document.fullscreenElement ? 'Leave full screen' : 'Full screen')), h('div.opt.dk', {}, icon(S.dark ? 'moon' : 'sun'), sw('Dark mode', S.dark, () => $('#theme').click())),
+  h('button.opt', { onclick: () => { shut(); if (root.dataset.view === 'room') { S.setTab = 'you'; openPanel('style'); } else $('#gear').click(); } }, icon('style'), h('b', {}, 'Settings')), h('button.opt', { onclick: () => { shut(); profile(); } }, face(me), h('b', {}, 'Your profile')));
+$('#meBtn').onclick = mePop;
 $('#whole').onclick = () => goFull();
 $('#full').onclick = () => goFull();
 
@@ -457,7 +467,7 @@ function styleUi() {
     h('button.go.soft', { onclick: () => chooseImage(1920, (d) => { set({ own: d, bg: 'own' }); box('readwrite', (s) => s.put(d, wallKey)); refresh('style'); }) }, icon('photos'), 'Use my own picture'),
     h('label.vol', {}, 'Dim it', range(u.dim, 85, 'Dim the background', (x) => set({ dim: x }))),
     h('h3', {}, 'Colour'), swatches([['', 'Default', 'background:#8fbcff'], ['#ffb59b', 'Peach', 'background:#ffb59b'], ['#f3a6c4', 'Pink', 'background:#f3a6c4'], ['#c5b3ff', 'Lilac', 'background:#c5b3ff'], ['#8fe0c0', 'Mint', 'background:#8fe0c0'], ['#f2d17c', 'Gold', 'background:#f2d17c']], u.accent, (k) => set({ accent: k })),
-    h('h3', {}, 'While watching or playing'), choice('Faces', [['beside', 'Beside'], ['over', 'On top'], ['hide', 'Hidden']], u.faces, (k) => set({ faces: k })), choice('Face size', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], u.size, (k) => set({ size: k })),
+    h('h3', {}, 'While watching or playing'), choice('Faces', [['top', 'Above'], ['beside', 'Side'], ['over', 'On it'], ['hide', 'Hide']], u.faces, (k) => set({ faces: k })), choice('Face size', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], u.size, (k) => set({ size: k })),
     sw('Hide buttons when I stop moving', u.hide, (v) => set({ hide: v })), sw('Cut off black bars', u.trim, (v) => { set({ trim: v }); trimBars(); }), h('p.muted', {}, 'These are only for you. Others keep their own look.')];
 }
 
@@ -545,7 +555,7 @@ function gamesUi() {
 }
 function youUi() {
   const st = mem.get('start', { mic: true, cam: true });
-  return [h('button.go.soft.mep', { onclick: () => { [...document.querySelectorAll('.modal')].forEach((m) => m.remove()); profile(); } }, face(me), 'Open your profile'), sw('Join with the microphone on', st.mic, (v) => mem.set('start', { ...mem.get('start', st), mic: v })), sw('Join with the camera on', st.cam, (v) => mem.set('start', { ...mem.get('start', st), cam: v })), sw('Dark mode', S.dark, () => $('#theme').click()), h('button.go.soft.curator', { onclick: () => { [...document.querySelectorAll('.modal')].forEach((x) => x.remove()); curatorDesk(); } }, icon('person'), 'Curator desk')];
+  return [choice('Shared picture', [['auto', 'Auto'], ['4k', '4K'], ['1080', '1080p'], ['720', '720p']], mem.get('sharq', 'auto'), (k) => { mem.set('sharq', k); mesh?.setShare(k); }), h('small.muted', {}, 'For what you share. Auto picks the sharpest your internet can carry, up to 4K.'), h('button.go.soft.mep', { onclick: () => { [...document.querySelectorAll('.modal')].forEach((m) => m.remove()); profile(); } }, face(me), 'Open your profile'), sw('Join with the microphone on', st.mic, (v) => mem.set('start', { ...mem.get('start', st), mic: v })), sw('Join with the camera on', st.cam, (v) => mem.set('start', { ...mem.get('start', st), cam: v })), sw('Dark mode', S.dark, () => $('#theme').click()), h('button.go.soft.curator', { onclick: () => { [...document.querySelectorAll('.modal')].forEach((x) => x.remove()); curatorDesk(); } }, icon('person'), 'Curator desk')];
 }
 function roomUi() {
   const x = roomOf(code) || {}, n = h('input', { value: S.room.name || x.name || '', maxLength: 30, placeholder: 'Our room', 'aria-label': 'Room name' });
@@ -721,7 +731,7 @@ const ON = {
     S.id = m.id; S.home = m.home; S.skew = m.now - Date.now(); if (m.pass) mem.set('pass.' + code, m.pass); S.joined ||= Date.now();
     Object.assign(S, { chat: m.chat, notes: m.notes, photos: m.photos, screen: m.screen, media: m.media, queue: m.queue, game: m.game, spot: m.spot }); S.people.clear();
     for (const [k, t] of tiles) if (k !== 'me') { t.el.remove(); tiles.delete(k); ears.delete(k); }
-    mesh?.close(); mesh = new Mesh({ ice, send: (to, data) => send('signal', { to, data }), onStream, onQuality, onData: (id, d) => { if (d.k === 'face') faces.set(id, d.f); else play.data(id, d); }, onLink: (id, s) => s === 'failed' && toast(`Having trouble reaching ${nameOf(id)}. Trying again.`) });
+    mesh?.close(); mesh = new Mesh({ ice, send: (to, data) => send('signal', { to, data }), onStream, onQuality, onData: (id, d) => { if (d.k === 'face') faces.set(id, d.f); else play.data(id, d); }, onLink: (id, s) => s === 'failed' && toast(`Having trouble reaching ${nameOf(id)}. Trying again.`) }); mesh.want = mem.get('sharq', 'auto');
     mine.getTracks().forEach((t) => (mesh.local[t.kind === 'audio' ? MIC : CAM] = t)); play.setLink((o) => { if (mesh.say(o)) send('rt', { d: o }); }); if (shared) stopShare(true);
     S.room = m.room || S.room; { const mineR = roomOf(code) || {}; roomAdd({ code, at: Date.now(), with: m.people.map((p) => p.name) }); if (S.home && mineR.renamed && mineR.name) { send('room', { name: mineR.name }); roomSet(code, { renamed: false }); S.room = { ...S.room, name: mineR.name }; } else if (m.room?.name) roomSet(code, { name: m.room.name }); else if (S.home && mineR.name) send('room', { name: mineR.name }); if (S.home && mineR.pin && !m.room?.pin) send('room', { pin: true }); } titled();
     root.dataset.view = 'room'; for (const p of m.people) { S.people.set(p.id, p); tile(p.id, p.name); mesh.call(p.id); }
@@ -769,7 +779,7 @@ let bad = 0;
 function onQuality({ loss, rtt, room }) {
   const weak = loss > .06 || rtt > .45 || room < 350e3; bad = Math.max(-4, Math.min(4, bad + (weak ? 2 : -1))); S.weak = bad > 1; if (S.saver === 'auto') mesh.setSaver(S.weak); netLabel();
 }
-function netLabel() { const on = S.saver === true || (S.saver === 'auto' && S.weak); $('#net').classList.toggle('weak', on); $('#net span').textContent = on ? 'Voice first' : 'Good connection'; }
+function netLabel() { const on = S.saver === true || (S.saver === 'auto' && S.weak); $('#net').classList.toggle('weak', on); $('#net span').textContent = on ? 'Voice first' : 'Good connection'; $('#net').title = on ? 'Weak connection, voices go first' : 'Good connection'; }
 $('#net').onclick = () => { S.saver = S.saver === true ? 'auto' : true; mesh?.setSaver(S.saver === true || S.weak); netLabel(); toast(S.saver === true ? 'Voice first: your video is lighter so voices stay clear.' : 'Automatic: video drops only when the network is weak.'); };
 
 function invitePop() {

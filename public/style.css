@@ -264,3 +264,13 @@ input.otp{font:600 24px/1 ui-monospace,SFMono-Regular,Menlo,monospace!important;
 .fld>.pw1{padding-left:0;font-size:inherit;color:inherit}
 [data-view=door] #doorForm{flex:0 0 auto}[data-view=door] #doorForm .go{min-width:120px}
 @media(min-width:561px){#auth.wide{padding:22px 26px;gap:12px;grid-template-columns:1fr 1fr}#auth.wide>*{grid-column:1/-1}#auth.wide .who:has(+.goog){grid-column:1}#auth.wide .goog{grid-column:2;align-self:center}#auth.wide>.or{display:none}#auth.wide .ends .alt{padding-top:0}#auth.wide form.two{gap:8px 14px}}
+
+/* ---------- no top bar: just the name, the date and your picture ---------- */
+.top{background:none!important;border:0!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;pointer-events:none;height:46px}.top :is(button){pointer-events:auto}
+.top :is(#gear,#whole,#invite,#theme){display:none!important}#net{min-width:28px;justify-content:center}#net:not(.weak) span{display:none}
+[data-idle] .top{transform:none}[data-idle] .top .r{opacity:.35}.top .r{transition:opacity .35s}[data-film] .top{opacity:.85}
+.opt .face{width:26px;height:26px;border-radius:50%;font-size:10px}.opt.dk{padding:4px 12px}.opt.dk>.sw,.opt.dk>:last-child{flex:1}
+/* ---------- a film: picture in the middle, buttons below it ---------- */
+[data-film] #area{top:46px;bottom:74px;left:12px;right:12px}[data-film] #bar{bottom:9px}[data-film] #bar .pod{padding:4px}[data-film][data-idle] #bar{transform:none;opacity:.22}
+[data-film][data-ribbon] #area{top:92px}
+@media(min-width:761px){[data-gaming] .top{transform:none}[data-gaming] #area{top:46px}}

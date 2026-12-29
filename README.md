@@ -93,3 +93,29 @@ In the 3D and board games, the computer takes the empty seat when you are alone.
 | ![Chess](docs/screenshots/chess.jpg) **Chess** | ![Carrom](docs/screenshots/carrom.jpg) **Carrom** |
 | ![Ludo](docs/screenshots/ludo.jpg) **Ludo** | |
 
+## World engine
+
+The outdoor 3D games run on a custom world engine built on three.js, in `public/games/world/`.
+
+- **Land:** Perlin-noise terrain, streamed in chunks from a web worker, with spline roads and race tracks
+- **Ground:** grass, soil, rock, sand and snow blended by splat maps
+- **Nature:** Poisson-disc scattering of trees, rocks and grass, all moving in the wind
+- **Water and sky:** shoreline foam, depth colour, sun glints, clouds and a day and night cycle
+- **Movement:** inverse kinematics keep feet and wheels on slopes
+- **Speed:** quality adjusts itself on slower devices
+
+## How it is built
+
+| Part | Technology |
+|---|---|
+| Server | Node.js, WebSockets (`ws`) |
+| Calls and sharing | WebRTC |
+| Front end | Plain JavaScript modules, HTML and CSS, with no build step |
+| Storage | Postgres, or a local file while developing |
+| 3D | three.js |
+| Camera effects and gestures | MediaPipe |
+| Chess rules | chess.js |
+| Hosting | Render |
+
+The server introduces people to each other and keeps shared state such as the queue, chat and games in step.
+

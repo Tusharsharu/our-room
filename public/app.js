@@ -46,3 +46,14 @@ export const nameOf = (id) => (id === S.id ? 'You' : S.people.get(id)?.name || '
 const now = () => Date.now() + S.skew;
 const pos = () => (S.media ? (S.media.playing ? S.media.pos + (now() - S.media.at) / 1000 : S.media.pos) : 0);
 
+/* ---------- a copy of notes, chat and photos in your own browser ---------- */
+const box = (mode, fn) => new Promise((ok) => { try { const o = indexedDB.open('our-room', 1); o.onupgradeneeded = () => o.result.createObjectStore('rooms'); o.onerror = () => ok(null); o.onsuccess = () => { const q = fn(o.result.transaction('rooms', mode).objectStore('rooms')); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); }; } catch { ok(null); } });
+let keeping = 0;
+function keep() { if (!S.home) return; clearTimeout(keeping); keeping = setTimeout(() => box('readwrite', (s) => s.put({ notes: S.notes, chat: S.chat, photos: S.photos, last: S.last || null, cleared: S.room.cleared || 0 }, code)), 1500); }
+async function bringBack() {
+  if (!S.home) return; const c = await box('readonly', (s) => s.get(code)); if (!c || (c.cleared || 0) < (S.room.cleared || 0)) return keep(); S.last = c.last || null;
+  if (S.notes || S.chat.length || S.photos.length) { if (c.last && !S.room.last) send('restore', { last: c.last, cleared: c.cleared }); return keep(); } if (c.last) send('restore', { last: c.last, cleared: c.cleared });
+  if (c.notes || c.chat?.length) send('restore', { notes: c.notes, chat: c.chat, cleared: c.cleared });
+  for (const p of c.photos || []) { S.quiet = true; send('photo', { data: p.data, name: p.name }); await new Promise((r) => setTimeout(r, 150)); } setTimeout(() => (S.quiet = false), 1500);
+}
+

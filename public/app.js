@@ -286,3 +286,90 @@ let tapping = 0, waitTap = null; touch.addEventListener('keydown', () => waitTap
 let wheel = null; touch.addEventListener('wheel', (e) => { const s = spot(e); if (!s || !(tab.ready() || S.screen?.by !== S.id)) return; if (wheel) { wheel.dy += e.deltaY; return; } wheel = { do: 'scroll', ...s, dy: e.deltaY }; setTimeout(() => { steerCmd(wheel); wheel = null; }, 60); }, { passive: true });
 touch.addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey || e.key === 'Tab') return; if (e.key.length === 1 || ['Enter', 'Backspace', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); steerCmd({ do: 'key', key: e.key }); } });
 
+/* ---------- watching and listening together ---------- */
+let yt = null, ytReady = null, ytQuiet = 0;
+const ytApi = () => (ytReady ??= new Promise((ok, no) => { if (window.YT?.Player) return ok(); window.onYouTubeIframeAPIReady = ok; const s = h('script', { src: 'https://www.youtube.com/iframe_api', onerror: () => { ytReady = null; no(new Error('blocked')); } }); document.head.append(s); }));
+async function runMedia() {
+  const m = S.media, box = $('#fileBox');
+  if (m?.kind !== 'yt' && yt) { try { yt.destroy(); } catch {} yt = null; $('#ytBox').replaceChildren(); }
+  if (!(m?.kind === 'file' && m.by === S.id) && box.firstChild) { const v = box.firstChild; v.pause(); v.remove(); URL.revokeObjectURL(v.src); if (!shared) { mesh.set(SHARE_VIDEO, null); mesh.set(SHARE_AUDIO, null); } }
+  if (!m) return;
+  if (m.kind === 'file' && m.by === S.id) {
+    let v = box.firstChild;
+    if (!v || v.dataset.id !== m.id) {
+      v?.remove(); const f = files.get(m.ref); if (!f) return send('ctl', { do: 'next' });
+      v = h('video', { playsInline: true, src: URL.createObjectURL(f) }); v.dataset.id = m.id; box.append(v);
+      v.onloadedmetadata = () => { send('ctl', { do: 'dur', id: m.id, dur: v.duration }); follow(true); };
+      v.onplaying = () => { if (v.sent || shared) return; v.sent = true; const s = v.captureStream(); mesh.set(SHARE_VIDEO, s.getVideoTracks()[0]); mesh.set(SHARE_AUDIO, s.getAudioTracks()[0]); };
+      v.onended = () => send('ctl', { do: 'ended', id: m.id });
+      v.onerror = () => { toast('This file type cannot play in the browser. MP4, WebM and MP3 work best.', null, 7000); send('ctl', { do: 'next' }); };
+    }
+    follow(true);
+  }
+  if (m.kind === 'yt') {
+    try { await ytApi(); } catch { return toast('YouTube could not load. Check your network or ad blocker.'); }
+    if (S.media?.id !== m.id) return;
+    if (yt?.for === m.id) return follow(true);
+    if (yt?.loadVideoById) { yt.for = m.id; ytQuiet = Date.now() + 2500; yt.loadVideoById(m.yt, pos()); return; }
+    if (yt) return;
+    $('#stage').classList.remove('live'); const slot = h('div'); $('#ytBox').replaceChildren(slot); ytQuiet = Date.now() + 3000;
+    const me = (yt = new YT.Player(slot, { videoId: m.yt, playerVars: { autoplay: 1, controls: 0, rel: 0, playsinline: 1, disablekb: 1, iv_load_policy: 3, start: Math.floor(pos()), origin: location.origin }, events: {
+      onReady: () => { if (S.media?.kind !== 'yt') return; if (S.media.id !== me.for) { me.for = S.media.id; me.loadVideoById(S.media.yt, pos()); } me.was = -1; follow(true); },
+      onStateChange: (e) => {
+        if (e.data === 1) $('#stage').classList.add('live');
+        const x = S.media; if (!x || x.id !== me.for) return;
+        if (e.data === 0) return send('ctl', { do: 'ended', id: x.id });
+        if (e.data === 1 && !x.dur && me.getDuration()) send('ctl', { do: 'dur', id: x.id, dur: me.getDuration() });
+        if (Date.now() < ytQuiet) return;
+        if (e.data === 2 && x.playing) send('ctl', { do: 'pause' }); if (e.data === 1 && !x.playing) send('ctl', { do: 'play' });
+      },
+      onError: () => { if (S.media?.by === S.id) { toast('The owner does not allow this video outside YouTube. Share its browser tab instead.', null, 7000); send('ctl', { do: 'next' }); } }
+    } })); me.for = m.id;
+  }
+}
+// keep every laptop on the same second
+function follow(hard) {
+  const m = S.media; if (!m) return; const t = pos();
+  if (m.kind === 'file' && m.by === S.id) { const v = $('#fileBox video'); if (!v?.duration) return; if (Math.abs(v.currentTime - t) > (hard ? .4 : 1.5)) v.currentTime = Math.min(t, v.duration - .05); if (m.playing && v.paused && !v.ended) v.play().catch(() => {}); if (!m.playing && !v.paused) v.pause(); }
+  if (m.kind === 'yt' && yt?.getPlayerState && yt.for === m.id) {
+    const s = yt.getPlayerState(); if (hard) ytQuiet = Date.now() + 1500;
+    if (m.playing && [2, 5, -1].includes(s)) yt.playVideo(); if (!m.playing && s === 1) yt.pauseVideo();
+    if (s !== 3 && Math.abs((yt.getCurrentTime() || 0) - t) > (hard ? .7 : 1.6)) { ytQuiet = Date.now() + 1500; yt.seekTo(t, true); }
+  }
+}
+setInterval(() => follow(), 2000);
+
+function stageUp() {
+  const m = S.media, st = $('#stage'), v = $('#shareVideo'), src = S.screen ? S.screen.by : m?.kind === 'file' && m.by !== S.id ? m.by : null;
+  if (S.screen && S.screen.by !== S.id) S.steer = !!S.screen.control && !!S.player; if (!S.screen) { S.steer = S.tabLinked = false; S.player = null; }
+  const stream = src === S.id ? shared : src ? mesh?.peers.get(src)?.share : null; if (v.srcObject !== (stream || null)) v.srcObject = stream || null;
+  v.muted = src === S.id && !S.ownSound; if (stream) v.play().catch(() => {});
+  st.dataset.on = S.screen ? 'share' : m?.kind === 'yt' ? 'yt' : m?.kind === 'file' ? (m.by === S.id ? 'file' : 'share') : ''; st.classList.toggle('steer', !!S.steer); st.setAttribute('aria-label', S.screen ? 'Shared by ' + nameOf(S.screen.by) : m?.title || 'Playing together');
+  strip(); layout(); bar();
+}
+const sliders = (what) => h('div.row', {}, h('label.vol', {}, 'Voices', range(S.voice * 100, 100, 'Voices volume', (x) => { S.voice = x / 100; mem.set('voice', S.voice); })), h('label.vol', {}, what, range(S.vol * 100, 100, what + ' volume', (x) => { S.vol = x / 100; mem.set('vol', S.vol); })));
+// sound hides behind one button in the player
+const volBtn = (what) => h('div.vols', {}, h('button.ic', { 'aria-label': 'Volume', title: 'Volume', 'aria-expanded': String(!!S.vols), onclick: () => { S.vols = !S.vols; strip(); } }, icon('sound')), S.vols && h('div.volpop.gl', {}, sliders(what)));
+const seekBar = () => { const m = S.media, r = range(Math.min(pos(), m.dur || 0), m.dur || 1, 'Position', () => { r.busy = true; now1.textContent = tm(r.value); }, { step: .1 }); const now1 = h('span.tm', {}, tm(pos())); r.addEventListener('change', () => { r.busy = false; send('ctl', { do: 'seek', to: +r.value }); }); r.classList.add('seek'); r.now1 = now1; const d = h('div.row', {}, now1, r, h('span.tm', {}, m.dur ? tm(m.dur) : 'Live')); Object.defineProperty(d, 'now1', { set: (n) => { r.now1 = n; now1.remove(); d.lastChild.remove(); d.classList.add('sline'); } }); return d; };
+const tabSeek = () => { const p = S.player, live = !p.dur, r = range(tabPos(), p.dur || 1, 'Position', () => { r.busy = true; c.textContent = tm(r.value); }, { step: .1, disabled: live }), c = h('span.tm', {}, tm(tabPos())); r.classList.add('tabseek'); r.now1 = c; r.addEventListener('change', () => { r.busy = false; steerCmd({ do: 'seek', to: +r.value }); }); const d = h('div.row.sline', {}, r); Object.defineProperty(d, 'now1', { set: (n) => (r.now1 = n) }); return d; };
+const playBtn = () => h('button.pp', { 'aria-label': S.media.playing ? 'Pause for everyone' : 'Play for everyone', onclick: () => send('ctl', { do: S.media.playing ? 'pause' : 'play' }) }, icon(S.media.playing ? 'pause' : 'play'));
+const ib = (ic, lab, fn) => h('button.ic', { 'aria-label': lab, title: lab, onclick: fn }, icon(ic));
+function strip() {
+  const el = $('#strip'), m = S.media, s = S.screen; if (!s && !m) return el.replaceChildren(); const time = (cls, now1, dur) => h('span.tm.time', {}, h('b', { class: cls }, tm(now1)), dur ? ' / ' + tm(dur) : '');
+  if (s) {
+    const own = s.by === S.id, p = S.player, rates = [1, 1.25, 1.5, 2, .75], seek = p?.dur ? tabSeek() : null, clock1 = p?.dur ? time('c', tabPos(), p.dur) : null; if (seek) seek.now1 = clock1.firstChild;
+    const row = h('div.row', {}, p && [h('button.pp', { 'aria-label': p.paused ? 'Play' : 'Pause', onclick: () => steerCmd({ do: 'toggle' }) }, icon(p.paused ? 'play' : 'pause')), ib('back', 'Back 10 seconds', () => steerCmd({ do: 'skip', by: -10 })), ib('fwd', 'Forward 10 seconds', () => steerCmd({ do: 'skip', by: 10 })), p.next && ib('next', 'Next', () => steerCmd({ do: 'next' })), clock1],
+      h('div.ttl.grow', { title: S.steer ? 'Click on the picture to use the tab itself' : '' }, p?.title || (own ? 'You are sharing' : nameOf(s.by) + ' is sharing')),
+      !p && own && !tab.ready() && !matchMedia('(pointer:coarse)').matches && h('button.mini', { title: 'Play, pause and seek right here', onclick: setupCard }, 'Turn on tab controls'),
+      p && [p.cc && h('button.mini', { 'aria-pressed': String(p.ccOn), title: 'Subtitles', onclick: () => steerCmd({ do: 'cc' }) }, 'CC'), h('button.mini', { title: 'Speed', 'aria-label': 'Speed ' + p.rate, onclick: () => steerCmd({ do: 'rate', to: rates[(rates.indexOf(p.rate) + 1) % rates.length] }) }, p.rate + 'x')],
+      volBtn('Shared sound'), own && S.steer && h('button.mini', { 'aria-pressed': String(!!s.control), title: 'Let others click and type in this tab too', onclick: () => { S.allow = !s.control; send('screen', { on: true, control: S.allow }); } }, 'Share control'),
+      own && h('button.mini.stop', { onclick: () => stopShare() }, 'Stop sharing'));
+    return el.replaceChildren(...[seek, row].filter(Boolean));
+  }
+  if (m.mode !== 'watch') return el.replaceChildren();
+  const bar1 = seekBar(), t1 = time('c', pos(), m.dur); bar1.now1 = t1.firstChild;
+  el.replaceChildren(bar1, h('div.row', {}, playBtn(), ib('back', 'Back 10 seconds', () => send('ctl', { do: 'seek', to: Math.max(0, pos() - 10) })), ib('fwd', 'Forward 10 seconds', () => send('ctl', { do: 'seek', to: pos() + 10 })), S.queue.length ? ib('next', 'Play next', () => send('ctl', { do: 'next' })) : null, t1, h('div.ttl.grow', { title: S.queue.length ? 'Next: ' + S.queue[0].title : '' }, m.title), volBtn('Film'), h('button.mini.stop', { onclick: () => send('ctl', { do: 'stop' }) }, 'Stop')));
+}
+/* the player belongs to the picture: it comes with your pointer and goes when the pointer leaves */
+let stripOff = 0; const showStrip = (on, ms = 2400) => { clearTimeout(stripOff); root.toggleAttribute('data-strip', on); if (on) stripOff = setTimeout(() => ($('#strip:hover') || S.vols || $('#strip').contains(document.activeElement) && document.activeElement.type === 'range' && document.activeElement.matches(':active') ? showStrip(true) : showStrip(false)), ms); else if (S.vols) { S.vols = false; strip(); } };
+for (const k of ['#stage', '#strip']) { $(k).addEventListener('pointermove', () => showStrip(true), { passive: true }); $(k).addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch' && !e.relatedTarget?.closest?.('#stage,#strip')) showStrip(false); }); } $('#strip').addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible')) showStrip(true, 6000); });

@@ -663,3 +663,51 @@ async function spFollow(c) {
 }
 setInterval(() => { if (Date.now() > spAt) spWatch(); }, 5000);
 
+/* ---------- parties ---------- */
+const PARTY = { birthday: ['Birthday', 'Cake, candles, confetti', (w) => (w ? `Happy birthday, ${w}!` : 'Happy birthday!')], appreciation: ['Appreciation', 'Spotlight and kind words', (w) => (w ? `Three cheers for ${w}` : 'Three cheers')], anniversary: ['Anniversary', 'Hearts and slow light', (w) => (w ? `Happy anniversary, ${w}` : 'Happy anniversary')], dance: ['Dance', 'Moving lights and music', () => 'Dance time'] };
+const draft = { type: 'birthday', who: '', msg: '' };
+function partyPanel() {
+  const p = S.party;
+  if (!p) {
+    const who = h('input', { value: draft.who, maxLength: 40, placeholder: 'Who is it for?', 'aria-label': 'Who is it for?', list: 'names', oninput: (e) => (draft.who = e.target.value) }), msg = h('input', { value: draft.msg, maxLength: 120, placeholder: 'A line from you (optional)', 'aria-label': 'Message', oninput: (e) => (draft.msg = e.target.value) });
+    return [h('p.muted', {}, 'The whole room changes for everyone at the same moment.'), h('div.pick', {}, Object.entries(PARTY).map(([k, [n, s]]) => h('button.fest', { style: `background-image:linear-gradient(180deg,transparent,rgba(0,0,0,.45)),url(/img/w-${k}.jpg)`, 'aria-pressed': String(draft.type === k), onclick: () => { draft.type = k; panel(); } }, h('b', {}, n), h('small', {}, s)))),
+      draft.type !== 'dance' && h('div.fields', {}, who, msg, h('datalist#names', {}, [S.name, ...[...S.people.values()].map((x) => x.name)].map((n) => h('option', { value: n })))), h('button.go', { onclick: () => send('party', { do: 'start', ...draft }) }, icon('party'), 'Start the party')];
+  }
+  const end = h('button.go.soft', { onclick: () => send('party', { do: 'stop' }) }, 'End the party'), boom = h('button.go', { onclick: () => send('react', { kind: 'party' }) }, icon('party'), 'More confetti');
+  if (p.type === 'birthday') { const lit = p.candles.some(Boolean); return [cake(p), h('p', { style: 'text-align:center' }, lit ? 'Tap a flame to blow it out, or blow into your microphone.' : 'Make a wish!'), lit ? h('button.go', { onclick: blowMic }, icon('mic'), blowing ? 'Blow now!' : 'Blow with the microphone') : h('button.go', { onclick: () => send('party', { do: 'light' }) }, 'Light them again'), h('div.row', { style: 'justify-content:center' }, boom, end)]; }
+  if (p.type === 'dance') return [h('div.empty', {}, h('h3', {}, 'The lights are on'), h('p', {}, S.media ? 'Now playing: ' + S.media.title : 'Put on a song and dance.'), h('button.go', { onclick: () => openPanel('music') }, icon('music'), 'Open music')), h('div.row', { style: 'justify-content:center' }, boom, end)];
+  const i = h('input', { 'aria-label': 'Kind words', placeholder: p.who ? `Something kind for ${p.who}` : 'Something kind', maxLength: 160 });
+  return [h('p.muted', {}, 'Your words float across everyone\u2019s screen.'), h('form.say', { onsubmit: (e) => { e.preventDefault(); if (i.value.trim()) send('party', { do: 'note', text: i.value }); i.value = ''; } }, i, h('button.go', { 'aria-label': 'Send' }, icon('send'))), h('div.wishes', {}, [...p.notes].reverse().map((n) => h('div.wish', {}, n.text, h('small', {}, n.name)))), h('div.row', { style: 'justify-content:center' }, boom, end)];
+}
+function cake(p) {
+  const x = [92, 121, 150, 179, 208], w = h('div'); w.innerHTML = `<svg class="cake" viewBox="0 0 300 250" role="group" aria-label="Birthday cake"><ellipse cx="150" cy="226" rx="138" ry="14" fill="#fff" opacity=".28"/><path d="M34 150h232v62a14 14 0 0 1-14 14H48a14 14 0 0 1-14-14z" fill="#8d3b5e"/><path d="M34 150h232v26c-12 0-12 16-26 16s-14-14-28-14-14 20-29 20-14-18-28-18-14 14-29 14-14-20-28-20-14 16-28 16-13-14-24-14-12-6-12-12z" fill="#ffe9ef"/><path d="M66 96h168v58H66z" fill="#c9567a"/><path d="M66 90a8 8 0 0 1 8-8h152a8 8 0 0 1 8 8v22c-10 0-10 14-22 14s-12-12-24-12-12 16-25 16-12-14-24-14-12 12-24 12-12-16-25-16-12 10-24 10z" fill="#fff6f0"/><g fill="#ffcf5c"><circle cx="58" cy="208" r="5"/><circle cx="104" cy="212" r="5"/><circle cx="150" cy="208" r="5"/><circle cx="196" cy="212" r="5"/><circle cx="242" cy="208" r="5"/></g>${x.map((c, i) => `<rect x="${c - 5}" y="44" width="10" height="42" rx="3" fill="${['#6fd3e0', '#ffcf5c', '#ff8fa3', '#b79bff', '#7fdca4'][i]}"/><path d="M${c} 44v-6" stroke="#4a2a20" stroke-width="2"/><g class="fl${p.candles[i] ? '' : ' out'}" data-i="${i}" ${p.candles[i] ? 'tabindex="0" role="button"' : ''} aria-label="Candle ${i + 1}"><rect x="${c - 14}" y="0" width="28" height="42" fill="transparent"/><path d="M${c} 6c9 11 10 17 10 21a10 10 0 0 1-20 0c0-4 1-10 10-21z" fill="#ffb02e"/><path d="M${c} 18c5 6 5 9 5 11a5 5 0 0 1-10 0c0-2 0-5 5-11z" fill="#fff3b8"/></g>`).join('')}</svg>`;
+  const s = w.firstChild, out = (e) => { const f = e.target.closest('.fl'); if (f && (e.type === 'click' || e.key === 'Enter')) send('party', { do: 'blow', i: +f.dataset.i }); }; s.addEventListener('click', out); s.addEventListener('keydown', out); return s;
+}
+let blowing = 0;
+function blowMic() {
+  if (!mine.getAudioTracks()[0]?.enabled) return toast('Turn your microphone on first.'); if (blowing) return; listen('me', mine); const e = ears.get('me'); let hot = 0, n = 0;
+  blowing = setInterval(() => { hot = level(e) > .13 ? hot + 1 : 0; if (hot >= 4) { hot = 0; send('party', { do: 'blow' }); } if (++n > 160 || !S.party?.candles.some(Boolean)) { clearInterval(blowing); blowing = 0; refresh('party'); } }, 60); refresh('party');
+}
+let introJob = 0;
+function setParty(p, late) {
+  const old = S.party; S.party = p; const el = $('#intro');
+  if (!p) { clearTimeout(introJob); el.className = ''; el.replaceChildren(); fx.stop(); root.removeAttribute('data-party'); root.removeAttribute('data-ribbon'); $('#ribbon').classList.remove('on'); }
+  else if (old?.id !== p.id) {
+    const title = PARTY[p.type][2](p.who); $('#fest').style.backgroundImage = `url(/img/w-${p.type}.jpg)`; $('#ribbon').textContent = title;
+    const settle = () => { root.dataset.ribbon = ''; $('#ribbon').classList.add('on'); layout(); };
+    if (late > 12000) { root.dataset.party = p.type; settle(); fx.pour(p.type, 15); }
+    else {
+      clearTimeout(introJob); el.className = 'on'; let n = 3;
+      const step = () => {
+        if (n > 0) { el.replaceChildren(h('div.cnt', {}, String(n))); fx.tick(n--); introJob = setTimeout(step, 1000); return; }
+        root.dataset.party = p.type; theme(S.dark); fx.tick(0); el.replaceChildren(h('div', {}, h('h1', {}, title), p.msg ? h('p', {}, p.msg) : null)); fx.cannons(p.type); fx.pour(p.type, 60); setTimeout(() => S.party && fx.tune(p.type), 500); setTimeout(() => S.party && fx.cannons(p.type), 900); el.classList.remove('on');
+        introJob = setTimeout(() => { el.classList.add('bye'); settle(); if (!S.panel || S.panel === 'party') openPanel('party'); introJob = setTimeout(() => { el.className = ''; el.replaceChildren(); }, 700); }, 4600);
+      }; step();
+    }
+  } else {
+    const a = old.candles.filter(Boolean).length, b = p.candles.filter(Boolean).length; if (b < a) fx.pop(); if (a && !b) { fx.win(); fx.cannons('birthday'); fx.pour('birthday', 25); }
+    const fresh = p.notes.at(-1); if (fresh && fresh.id !== old.notes.at(-1)?.id) { const f = h('div.fly', { style: `left:${8 + Math.random() * 60}%;--r:${(Math.random() * 6 - 3).toFixed(1)}deg` }, fresh.text, h('small', {}, fresh.name)); $('#float').append(f); setTimeout(() => f.remove(), 8000); fx.chime(); }
+  }
+  theme(S.dark); dress(); layout(); refresh('party', 'music');
+}
+

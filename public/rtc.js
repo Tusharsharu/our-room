@@ -47,21 +47,27 @@ export class Mesh {
     return p;
   }
 
-  async call(id) {
+  live(id) { return this.peers.get(id)?.pc.connectionState === 'connected'; }
+  // start one pair afresh. Only one side may call, so the other one asks for it
+  renew(id, mine) { if (mine) this.call(id, true); else this.send(id, { again: true }); }
+
+  async call(id, fresh) {
     this.drop(id);
     const p = this.peer(id, true);
     p.tx = KINDS.map((k, i) => p.pc.addTransceiver(this.local[i] || k, { direction: 'sendrecv' })); sharp(p.tx[SHARE_VIDEO]);
-    await this.offer(p);
+    await this.offer(p, false, fresh);
   }
 
-  offer(p, restart) {
+  offer(p, restart, fresh) {
     return (p.chain = p.chain.then(async () => {
       await p.pc.setLocalDescription(await p.pc.createOffer({ iceRestart: !!restart }));
-      this.send(p.id, { sdp: p.pc.localDescription });
+      this.send(p.id, { sdp: p.pc.localDescription, fresh });
     }).catch((e) => console.warn('offer', e)));
   }
 
   signal(id, d) {
+    if (d.again) return void this.call(id, true);
+    if (d.fresh) this.drop(id);
     let p = this.peers.get(id);
     if (d.sdp?.type === 'offer' && !p) p = this.peer(id, false);
     if (!p) return;

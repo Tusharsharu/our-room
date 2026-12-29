@@ -132,15 +132,17 @@ const ids = (r) => [...r.people.keys()];
 const pushGame = (r) => { for (const p of r.people.values()) tell(p, { t: 'game', game: games.view(r.game, p.id) || null }); };
 const pushMedia = (r) => all(r, { t: 'media', media: r.media, queue: r.queue, now: Date.now() });
 
-function enter(r, p) {
-  if (r.people.size >= MAX_PEOPLE) { tell(p, { t: 'full' }); return p.ws.close(); }
-  const pass = p.home ? null : uid(12); if (pass) r.passes.add(pass);
-  r.people.set(p.id, p); p.room = r; p.in = true; games.came(r.game, p.id, p.uid);
-  tell(p, { t: 'welcome', ice: iceNow(), id: p.id, home: p.home, pass, people: [...r.people.values()].filter((x) => x !== p).map(card), chat: r.chat, notes: r.notes, photos: r.photos, screen: r.screen, media: r.media, queue: r.queue, spot: r.spot || null, party: r.party, game: games.view(r.game, p.id) || null, room: info(r), now: Date.now() });
+function enter(r, p, back) {
+  if (!back && r.people.size >= MAX_PEOPLE) { tell(p, { t: 'full' }); return p.ws.close(); }
+  const pass = p.home || back ? null : uid(12); if (pass) r.passes.add(pass);
+  if (!back) { r.people.set(p.id, p); p.room = r; p.in = true; games.came(r.game, p.id, p.uid); }
+  tell(p, { t: 'welcome', back: !!back, ice: iceNow(), id: p.id, home: p.home, pass, people: [...r.people.values()].filter((x) => x !== p).map(card), chat: r.chat, notes: r.notes, photos: r.photos, screen: r.screen, media: r.media, queue: r.queue, spot: r.spot || null, party: r.party, game: games.view(r.game, p.id) || null, room: info(r), now: Date.now() });
+  if (back) return all(r, { t: 'state', id: p.id, mic: p.mic, cam: p.cam }, p.id);
   all(r, { t: 'join', person: card(p) }, p.id); if (r.game) pushGame(r);
   if (p.home) for (const w of r.waiting.values()) tell(p, { t: 'knock', id: w.id, name: w.name });
 }
 function leave(p) {
+  clearTimeout(p.gone);
   const r = p.room; if (!r) return; if (r.people.has(p.id)) note(r);
   if (r.waiting.delete(p.id)) all(r, { t: 'unknock', id: p.id });
   if (!r.people.delete(p.id)) return;
@@ -180,7 +182,7 @@ const DO = {
     r.waiting.delete(w.id); all(r, { t: 'unknock', id: w.id });
     if (m.ok) enter(r, w); else { tell(w, { t: 'denied' }); w.ws.close(); }
   },
-  remove(r, p, m) { const x = r.people.get(m.id); if (x && p.home && !x.home) { r.passes.clear(); tell(x, { t: 'denied' }); x.ws.close(); } },
+  remove(r, p, m) { const x = r.people.get(m.id); if (x && p.home && !x.home) { r.passes.clear(); tell(x, { t: 'denied' }); leave(x); x.ws.close(); } },
   chat(r, p, m) { const text = str(m.text, 1000); if (!text) return; const c = { id: uid(4), by: p.id, name: p.name, text, at: Date.now() }; r.chat = [...r.chat, c].slice(-200); all(r, { t: 'chat', msg: c }); save(r); },
   notes(r, p, m) { if (typeof m.text !== 'string') return; r.notes = m.text.slice(0, 20000); all(r, { t: 'notes', text: r.notes }, p.id); save(r); },
   photo(r, p, m) {
@@ -275,10 +277,11 @@ const DO = {
 setInterval(() => { for (const r of rooms.values()) if (r.game && r.people.size && games.tick(r.game, ids(r))) pushGame(r); }, 100).unref();
 
 /* ---------- connections ---------- */
+const HOLD = 15e3;
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1e6 });
 wss.on('connection', (ws, req) => {
-  const p = { id: uid(), ws, mic: true, cam: true, budget: 200 };
-  ws.alive = true; ws.on('pong', () => (ws.alive = true)); ws.on('error', () => {});
+  let p = { id: uid(), ws, mic: true, cam: true, budget: 200 };
+  ws.alive = 2; ws.on('pong', () => (ws.alive = 2)); ws.on('error', () => {});
   const hello = setTimeout(() => ws.close(), 10e3);
   ws.on('message', async (raw) => {
     if (--p.budget < 0) return;
@@ -292,19 +295,19 @@ wss.on('connection', (ws, req) => {
     clearTimeout(hello);
     const r = getRoom(m.code); p.name = u.name; p.mic = m.mic !== false; p.cam = m.cam !== false;
     p.home = same(m.key, keyFor(m.code));
-    // the same browser tab coming back after a dropped connection: its old, dead self is dropped
-    // (the new one goes in first, so the room never looks empty and keeps its game and film)
-    p.sid = str(m.sid, 40); let old = p.sid ? [...r.people.values(), ...r.waiting.values()].filter((x) => x !== p && x.sid === p.sid) : [];
-    const drop = () => { for (const x of old) { leave(x); x.ws.terminate(); } old = []; };
-    if (old.length && r.people.size >= MAX_PEOPLE) drop();
-    if (p.home || r.passes.has(m.pass)) { enter(r, p); return drop(); }
+    // the same page coming back after its network blinked: it takes its old place, so nobody else notices
+    p.sid = str(m.sid, 40); const same1 = (x) => p.sid && x.sid === p.sid && x.uid === p.uid, was = [...r.people.values()].find(same1);
+    if (was) { const dead = was.ws; clearTimeout(was.gone); Object.assign(was, { ws, mic: p.mic, cam: p.cam, budget: 200 }); p = was; dead.terminate(); return enter(r, p, true); }
+    for (const x of [...r.waiting.values()].filter(same1)) { leave(x); x.ws.terminate(); }
+    if (p.home || r.passes.has(m.pass)) return enter(r, p);
     if (r.waiting.size >= 10) { tell(p, { t: 'full' }); return ws.close(); }
-    p.room = r; r.waiting.set(p.id, p); tell(p, { t: 'waiting' }); drop();
+    p.room = r; r.waiting.set(p.id, p); tell(p, { t: 'waiting' });
     for (const x of r.people.values()) if (x.home) tell(x, { t: 'knock', id: p.id, name: p.name });
   });
-  ws.on('close', () => { clearTimeout(hello); leave(p); });
-  p.fill = setInterval(() => (p.budget = Math.min(300, p.budget + 100)), 1000); ws.on('close', () => clearInterval(p.fill));
+  // closing the page says goodbye; a network that only blinked does not, so that place is held for a while
+  ws.on('close', (why) => { clearTimeout(hello); clearInterval(fill); if (p.ws !== ws) return; if ((why === 1006 || why === 4000) && p.in) { clearTimeout(p.gone); p.gone = setTimeout(() => leave(p), HOLD); } else leave(p); });
+  const fill = setInterval(() => (p.budget = Math.min(300, p.budget + 100)), 1000);
 });
-setInterval(() => { for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); } }, 20e3).unref();
+setInterval(() => { for (const ws of wss.clients) { if (ws.alive-- <= 0) { ws.terminate(); continue; } ws.ping(); } }, 20e3).unref();
 
 freshRelay().finally(() => server.listen(PORT, () => console.log(`Our Room is open at http://localhost:${PORT}`)));

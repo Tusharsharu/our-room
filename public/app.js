@@ -734,6 +734,7 @@ const ON = {
   denied() { wantOut = true; $('#doorGo').disabled = false; toast('You were not let in this time.'); goDoor(); },
   full() { wantOut = true; $('#doorGo').disabled = false; toast('The room is full. It holds eight people.'); goDoor(); },
   welcome(m) {
+    if (m.back && mesh && m.id === S.id) return cameBack(m);
     for (const e of document.querySelectorAll('[data-knock]')) e.remove(); if (knocks.size) { knocks.clear(); setTitle(); } // after a reconnect the server lists who is still knocking
     S.id = m.id; S.home = m.home; S.skew = m.now - Date.now(); if (m.pass) mem.set('pass.' + code, m.pass); S.joined ||= Date.now();
     Object.assign(S, { chat: m.chat, notes: m.notes, photos: m.photos, screen: m.screen, media: m.media, queue: m.queue, game: m.game, spot: m.spot }); S.people.clear();
@@ -741,7 +742,7 @@ const ON = {
     mesh?.close(); if (m.ice) ice = m.ice; mesh = new Mesh({ ice, send: (to, data) => send('signal', { to, data }), onStream, onQuality, onData: (id, d) => { if (d.k === 'face') faces.set(id, d.f); else play.data(id, d); }, onLink: (id, s) => s === 'failed' && toast(`Having trouble reaching ${nameOf(id)}. Trying again.`) }); mesh.want = mem.get('sharq', 'auto');
     mine.getTracks().forEach((t) => (mesh.local[t.kind === 'audio' ? MIC : CAM] = t)); play.setLink((o) => { if (mesh.say(o)) send('rt', { d: o }); }); if (shared) stopShare(true);
     S.room = m.room || S.room; { const mineR = roomOf(code) || {}; roomAdd({ code, at: Date.now(), with: m.people.map((p) => p.name) }); if (S.home && mineR.renamed && mineR.name) { send('room', { name: mineR.name }); roomSet(code, { renamed: false }); S.room = { ...S.room, name: mineR.name }; } else if (m.room?.name) roomSet(code, { name: m.room.name }); else if (S.home && mineR.name) send('room', { name: mineR.name }); if (S.home && mineR.pin && !m.room?.pin) send('room', { pin: true }); } titled();
-    root.dataset.view = 'room'; for (const p of m.people) { S.people.set(p.id, p); tile(p.id, p.name); mesh.call(p.id); }
+    root.dataset.view = 'room'; for (const p of m.people) { S.people.set(p.id, p); tile(p.id, p.name); mesh.call(p.id, true); }
     listen('me', mine); bringBack(); sync(); stageUp(); play.sync(); runReader(); runMedia(); if (S.panel) panel(); setParty(m.party, m.party ? m.now - m.party.at : 0); layout(); $('#invite').hidden = !S.home; if (S.home && !m.people.length) toast('You are the first one here.', ['Invite', invitePop], 7000).dataset.alone = '';
   },
   join({ person: p }) { const w = roomOf(code)?.with || []; if (p.name !== S.name && !w.includes(p.name)) roomSet(code, { with: [p.name, ...w].slice(0, 7) }); $('[data-alone]')?.remove(); S.people.set(p.id, p); tile(p.id, p.name); dress(); layout(); fx.chime(); toast(p.name + ' joined'); refresh('games', 'party'); },
@@ -804,13 +805,28 @@ $('#joinForm').onsubmit = async (e) => {
   if (!own) { const r = await fetch('/api/open?code=' + c).then((x) => x.json()).catch(() => null); if (!r) return toast('Could not reach the server.'); if (!r.open) return toast('That room is not open right now. Check the code, or ask them to open the room first.', null, 6000); }
   sessionStorage.setItem('autojoin', c); location.href = `/r/${c}` + (own ? '#' + own : '');
 };
-let tries = 0; const sid = crypto.randomUUID?.() || String(Math.random()).slice(2);
+let tries = 0, again = 0, asked = 0; const sid = crypto.randomUUID?.() || String(Math.random()).slice(2);
 function connect() {
   const r = mem.get('rooms', []).find((x) => x.code === code);
-  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-  ws.onopen = () => { tries = 0; send('hello', { sid, code, key: r?.key, pass: mem.get('pass.' + code), mic: S.mic, cam: S.cam }); };
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); ON[m.t]?.(m); };
-  ws.onclose = () => { if (wantOut) return; if (!tries++) toast('Connection dropped. Coming back.'); setTimeout(connect, Math.min(8000, 700 * tries)); };
+  // one connection at a time: the one before is let go first, and whatever it still says is ignored
+  clearTimeout(again); if (ws) { ws.onopen = ws.onmessage = ws.onclose = null; ws.close(4000); }
+  const me = (ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`)); asked = 0;
+  me.onopen = () => { asked = 0; send('hello', { sid, code, key: r?.key, pass: mem.get('pass.' + code), mic: S.mic, cam: S.cam }); };
+  me.onmessage = (e) => { asked = 0; const m = JSON.parse(e.data); if (m.t === 'welcome' || m.t === 'waiting') { tries = 0; $('[data-lost]')?.remove(); } ON[m.t]?.(m); };
+  me.onclose = () => { if (wantOut) return; lost(); again = setTimeout(connect, Math.min(8000, tries ? 700 * tries : 150)); tries++; };
+}
+// the voices and videos do not need this connection, so a short break is not worth a word
+function lost() { if ($('[data-lost]') || lost.t) return; lost.t = setTimeout(() => { lost.t = 0; if (!wantOut && tries) toast('Connection dropped. Coming back.', null, 0).dataset.lost = ''; }, 5000); }
+// a dead network often says nothing at all, so ask now and then and do not wait for an answer forever
+setInterval(() => { if (wantOut || !ws || ws.readyState > 1) return; if (asked && Date.now() - asked > 14e3) return connect(); if (!asked) { asked = Date.now(); send('time'); } }, 5000);
+addEventListener('online', () => { if (ws && !wantOut && root.dataset.view === 'room') connect(); });
+/* back after a break: the call never stopped, so only catch up on what was missed */
+function cameBack(m) {
+  ice = mesh.ice = m.ice; S.skew = m.now - Date.now(); Object.assign(S, { chat: m.chat, notes: m.notes, photos: m.photos, room: m.room || S.room });
+  const here = new Map(m.people.map((p) => [p.id, p])); for (const id of [...S.people.keys()]) if (!here.has(id)) ON.leave({ id });
+  for (const [id, p] of here) { if (S.people.has(id)) Object.assign(S.people.get(id), p); else ON.join({ person: p }); if (!mesh.live(id)) mesh.renew(id, S.id < id); }
+  if (JSON.stringify(m.screen) !== JSON.stringify(S.screen)) ON.screen(m); if (!shared) stageUp(); if (S.spot || m.spot) ON.spot(m); if (m.party?.type !== S.party?.type) ON.party(m); ON.media(m); ON.game(m);
+  titled(); sync(); refresh('notes', 'chat', 'photos'); layout();
 }
 dressRoom();
 function goDoor() { root.dataset.view = 'door'; S.panel = null; titled(); $('#doorText').textContent = 'Joining as ' + S.name; ask(); bar(); layout(); }
@@ -818,13 +834,14 @@ let baseTitle = document.title; const knocks = new Map();
 function setTitle(n = baseTitle) { baseTitle = n; const k = [...knocks.values()]; document.title = !k.length ? n : `🔔 ${k.length === 1 ? k[0] + ' is' : k.length + ' people are'} knocking · ${n}`; }
 function titled() { const n = S.room.name || roomOf(code)?.name || roomName; $('#roomName').textContent = n; setTitle(n); if (root.dataset.view === 'door' || root.dataset.view === 'load') $('#doorTitle').textContent = n; }
 function leave() {
-  wantOut = true; stopShare(true); S.media = null; runMedia(); setParty(null); ws?.close(); mesh?.close(); for (const [k, t] of tiles) if (k !== 'me') { t.el.remove(); tiles.delete(k); ears.delete(k); }
+  wantOut = true; stopShare(true); S.media = null; runMedia(); setParty(null); ws?.close(); mesh?.close(); S.id = null; for (const [k, t] of tiles) if (k !== 'me') { t.el.remove(); tiles.delete(k); ears.delete(k); }
   Object.assign(S, { screen: null, queue: [], game: null, spot: null, joined: 0, unread: 0 }); play.sync(); reader?.stop(); S.people.clear(); stageUp(); goDoor(); $('#doorGo').disabled = false; toast('You left the room. See you soon.');
 }
 $('#doorForm').onsubmit = async (e) => {
   e.preventDefault();
   if (!code) { const n = $('#newRoom').value.trim() || (roomsAll().length ? 'Room ' + (roomsAll().length + 1) : 'Our room'); $('#doorGo').disabled = true; const r = await fetch('/api/rooms?name=' + encodeURIComponent(n), { method: 'POST' }).then((x) => x.json()).catch(() => ({ error: 'Could not reach the server.' })); $('#doorGo').disabled = false; if (r.error) return toast(r.error); location.href = `/r/${r.code}#${r.key}`; return; }
-  fx.audio(); wantOut = false; connect();
+  if (ws && !wantOut && ws.readyState < 2) return; // already on the way in
+  fx.audio(); wantOut = false; tries = 0; connect();
 };
 
 // a waiting page kept in the browser, for when the host needs a minute to start (not while developing)

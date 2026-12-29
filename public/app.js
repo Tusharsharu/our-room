@@ -29,3 +29,20 @@ const initials = (n) => (n || '?').split(/\s+/).map((w) => [...w][0]).slice(0, 2
 export const root = document.documentElement;
 function toast(text, act, ms = 4500) { const t = h('div.toast.gl', {}, h('span', {}, text), act ? h('button.go', { onclick: () => { t.remove(); act[1](); } }, act[0]) : null); $('#toasts').append(t); if (ms) setTimeout(() => t.remove(), ms); return t; }
 
+/* ---------- state ---------- */
+const code = location.pathname.match(/^\/r\/([a-z0-9]{10})$/)?.[1];
+export const S = { id: null, home: false, name: mem.get('name', ''), people: new Map(), mic: true, cam: true, panel: null, chat: [], unread: 0, notes: '', photos: [], shot: 0, screen: null, media: null, queue: [], party: null, game: null, room: {}, skew: 0, joined: 0, voice: mem.get('voice', 1), vol: mem.get('vol', .5), duck: mem.get('duck', true), steer: false, saver: 'auto', weak: false, spot: null, ui: { bg: 'calm', own: null, dim: 45, accent: '', faces: 'beside', size: 'm', hide: true, trim: true, gest: false, see: true, aim: '', look: { filter: 'none', refine: 0, scene: 'none' } } };
+const saveUi = () => { mem.set(code ? 'ui.' + code : 'ui', { ...S.ui, own: undefined, look: { ...S.ui.look, own: undefined } }); };
+const FRESH = JSON.parse(JSON.stringify({ ...S.ui, own: null })); { const u = { ...mem.get('ui', {}), ...(code && mem.get('ui.' + code, {})) }; Object.assign(S.ui, u, { look: { ...S.ui.look, ...u.look }, own: null }); }
+const wallKey = 'own-wall' + (code ? ':' + code : '');
+/* the rooms you know, kept on this laptop */
+const roomsAll = () => mem.get('rooms', []), roomOf = (c) => roomsAll().find((x) => x.code === c), roomSet = (c, o) => { mem.set('rooms', roomsAll().map((x) => (x.code === c ? { ...x, ...o } : x))); keepRooms({ set: { code: c, ...o } }); }, roomCut = (c) => { mem.set('rooms', roomsAll().filter((x) => x.code !== c)); keepRooms({ cut: c }); }, roomAdd = (o) => (roomOf(o.code) ? roomSet(o.code, o) : (mem.set('rooms', [...roomsAll(), { key: null, name: '', pin: false, at: 0, ...o }]), keepRooms({ set: o })));
+{ const l = roomsAll(); if (l.some((x) => !x.name)) mem.set('rooms', l.map((x, i) => (x.name ? x : { ...x, name: i ? 'Room ' + (i + 1) : 'Our room' }))); } // rooms from before they had names
+const roomLabel = (x) => x.name || 'Room ' + x.code.slice(0, 4);
+const files = new Map(), tiles = new Map(), mine = new MediaStream();
+let ws, mesh, ice = [], shared = null, capture = null, roomName = 'Our Room', wantOut = false;
+export const send = (t, o = {}) => ws?.readyState === 1 && ws.send(JSON.stringify({ t, ...o }));
+export const nameOf = (id) => (id === S.id ? 'You' : S.people.get(id)?.name || 'Someone');
+const now = () => Date.now() + S.skew;
+const pos = () => (S.media ? (S.media.playing ? S.media.pos + (now() - S.media.at) / 1000 : S.media.pos) : 0);
+

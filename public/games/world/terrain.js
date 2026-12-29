@@ -1,0 +1,55 @@
+// THE height of the ground. The mesh, the physics, the roads, the plants and the feet all ask this one function.
+import { perlin, hash2, clamp, lerp, sm } from './noise.js';
+import { SHAPES } from './shapes.js';
+export function createTerrain(c) {
+  const N = perlin(c.seed), M = perlin(c.seed * 7 + 13), G = c.roads.spacing, HALF = c.roads.half, [ox, oy, oz] = c.offset, SEA = c.sea + oy, shape = c.shape ? SHAPES[c.shape](N) : null;
+  /* natural ground, before any road */
+  function wild(x, z) {
+    const a = N.fbm(x / 1100, z / 1100, 3), b = N.fbm(x / 1100 + 41.3, z / 1100 - 17.9, 3), wx = x + a * 330, wz = z + b * 330; // domain warping
+    const land = N.fbm(wx / 2300, wz / 2300, 3) + .17, hills = N.fbm(wx / 380, wz / 380, 5), high = sm(.02, .46, M(wx / 2900 + 5.5, wz / 2900) + land * .55 - .06);
+    let h = land * 92 + hills * (16 + 44 * sm(-.05, .4, land)); h += N.ridged(wx / 1050, wz / 1050, 5) * 520 * high * high; h *= c.amp;
+    const home = 1 - sm(180, 620, Math.hypot(x, z)); if (home > 0 && !shape) h = lerp(h, 17 + hills * 26, home); // the starting place is always dry land
+    if (h > -9 && h < 9) h = h < 0 ? h * .55 : h * (.42 + .58 * h / 9); return h; // beaches run out slowly
+  }
+  const natural = shape ? (x, z) => { const [h, k] = shape(x, z); return k >= 1 ? wild(x, z) : k <= 0 ? h : lerp(h, wild(x, z), k); } : wild;
+  /* roads: endless Catmull-Rom lines through a jittered net of points, so any chunk can work them out alone */
+  const pts = new Map(), segs = new Map(), bins = new Map(), BIN = 160;
+  const point = (row, i, j) => { // k runs along the line; even points are crossings
+    const key = row + ',' + i + ',' + j; let p = pts.get(key); if (p) return p; const node = !(i & 1), f = node ? .2 : .27, a = node ? 0 : row === 'h' ? i : j, b = node ? 0 : row === 'h' ? j : i, h1 = node ? hash2(row === 'h' ? i / 2 : j, row === 'h' ? j : i / 2, c.seed) : hash2(i * 2 + (row === 'h' ? 0 : 1), j, c.seed + 5), h2 = node ? hash2(row === 'h' ? i / 2 : j, row === 'h' ? j : i / 2, c.seed + 9) : hash2(i * 2 + (row === 'h' ? 0 : 1), j, c.seed + 6);
+    const gi = row === 'h' ? i / 2 : j, gj = row === 'h' ? j : i / 2, zero = node && !gi && !gj; const x = (gi + (zero ? 0 : (h1 - .5) * 2 * f)) * G, z = (gj + (zero ? 0 : (h2 - .5) * 2 * f)) * G; let y = 0; for (const [u, v, w] of [[0, 0, 2], [45, 0, 1], [-45, 0, 1], [0, 45, 1], [0, -45, 1]]) y += natural(x + u, z + v) * w / 6; p = { x, z, raw: y, y: Math.max(y, SEA + 3.2), node }; pts.set(key, p); return p; };
+  function build(P, half, end) { // samples along one piece: place, direction, height, banking
+    const n = P.length, S = { n, half, x: new Float32Array(n), y: new Float32Array(n), z: new Float32Array(n), tx: new Float32Array(n), tz: new Float32Array(n), b: new Float32Array(n), s: new Float32Array(n), x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9 };
+    for (let i = 0; i < n; i++) { S.x[i] = P[i][0]; S.y[i] = P[i][1]; S.z[i] = P[i][2]; S.x0 = Math.min(S.x0, P[i][0]); S.x1 = Math.max(S.x1, P[i][0]); S.z0 = Math.min(S.z0, P[i][2]); S.z1 = Math.max(S.z1, P[i][2]); if (i) S.s[i] = S.s[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]); }
+    for (let i = 0; i < n; i++) { let dx, dz; if (end && (i === 0 || i === n - 1)) [dx, dz] = end[i ? 1 : 0]; else { const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1); dx = P[b][0] - P[a][0]; dz = P[b][2] - P[a][2]; } const l = Math.hypot(dx, dz) || 1; S.tx[i] = dx / l; S.tz[i] = dz / l; }
+    for (let i = 1; i < n - 1; i++) { const a = Math.atan2(S.tz[i - 1], S.tx[i - 1]), b = Math.atan2(S.tz[i + 1], S.tx[i + 1]), k = Math.atan2(Math.sin(b - a), Math.cos(b - a)) / Math.max(1, S.s[i + 1] - S.s[i - 1]); const edge = end ? sm(0, 60, Math.min(S.s[i], S.s[n - 1] - S.s[i])) : 1; S.b[i] = clamp(-k * 9, -.11, .11) * edge; } for (let q = 0; q < 3; q++) for (let i = 1; i < n - 1; i++) S.b[i] = (S.b[i - 1] + S.b[i] * 2 + S.b[i + 1]) / 4; return S;
+  }
+  const seg = (row, i, j) => { // from point i to point i + 1 on this line
+    const key = row + ',' + i + ',' + j; if (segs.has(key)) return segs.get(key); const p = [-1, 0, 1, 2].map((d) => point(row, i + d, j)), [a, b, d, e] = p; let S = null; const len = Math.hypot(d.x - b.x, d.z - b.z), steep = Math.abs(d.y - b.y) / len, low = Math.min(b.raw, d.raw) < SEA - 7, tall = Math.max(b.raw, d.raw) > 175;
+    const A = c.roads.avoid, close = A && Math.min(Math.hypot(b.x, b.z), Math.hypot(d.x, d.z), Math.hypot((b.x + d.x) / 2, (b.z + d.z) / 2)) < A; if (!(steep > .2 || low || tall || close)) { const n = 44, P = [], T = (u, v, w) => (w - u) / 2, my = (q, u, v, w) => (q.node ? 0 : T(u, v, w)), t1x = T(a.x, b.x, d.x), t2x = T(b.x, d.x, e.x), t1z = T(a.z, b.z, d.z), t2z = T(b.z, d.z, e.z), t1y = my(b, a.y, b.y, d.y), t2y = my(d, b.y, d.y, e.y); for (let k = 0; k <= n; k++) { const t = k / n, t2 = t * t, t3 = t2 * t, h0 = 2 * t3 - 3 * t2 + 1, h1 = t3 - 2 * t2 + t, h2 = -2 * t3 + 3 * t2, h3 = t3 - t2; P.push([b.x * h0 + t1x * h1 + d.x * h2 + t2x * h3, b.y * h0 + t1y * h1 + d.y * h2 + t2y * h3, b.z * h0 + t1z * h1 + d.z * h2 + t2z * h3]); } S = build(P, HALF, [[t1x, t1z], [t2x, t2z]]); S.key = key; S.cross = [b.node, d.node]; S.v = row === 'v'; } segs.set(key, S); return S; };
+  const loops = c.loops.map((l, q) => { const out = [], n = l.P.length, step = 40; for (let i = 0; i < n; i += step) { const P = []; for (let k = 0; k <= step && i + k <= n; k++) P.push(l.P[(i + k) % n]); const w = (i0) => { const a = l.P[(i0 - 1 + n) % n], b = l.P[(i0 + 1) % n]; return [b[0] - a[0], b[2] - a[2]]; }; const S = build(P, l.half, [w(i), w((i + P.length - 1) % n)]); if (l.b) for (let k = 0; k < P.length; k++) S.b[k] = l.b[(i + k) % n]; S.key = 'loop' + q + ',' + i; S.loop = true; S.bare = l.bare; out.push(S); } return out; }).flat();
+  const near = (x, z) => { const bi = Math.floor(x / BIN), bj = Math.floor(z / BIN), key = bi * 65536 + bj; let l = bins.get(key); if (l) return l; l = []; const R = 78, x0 = bi * BIN - R, x1 = x0 + BIN + 2 * R, z0 = bj * BIN - R, z1 = z0 + BIN + 2 * R, hit = (S) => S && S.x1 > x0 && S.x0 < x1 && S.z1 > z0 && S.z0 < z1; if (c.roads.grid) { const gi = Math.round((bi + .5) * BIN / G), gj = Math.round((bj + .5) * BIN / G); for (let a = -1; a <= 1; a++) for (let b = -3; b <= 2; b++) { const S = seg('h', gi * 2 + b, gj + a), V = seg('v', gj * 2 + b, gi + a); if (hit(S)) l.push(S); if (hit(V)) l.push(V); } } for (const S of loops) if (hit(S)) l.push(S); if (bins.size > 4000) bins.clear(); bins.set(key, l); return l; };
+  const out = { d: 1e9, y: 0, lat: 0, half: 0, s: 0, S: null, tx: 0, tz: 1, b: 0 };
+  function road(x, z) { // nearest road, and how high it is right here
+    out.d = 1e9; out.S = null; let W = 0, Y = 0; for (const S of near(x, z)) { let bd = 1e18, k = 0; for (let i = 0; i < S.n; i += 3) { const dx = S.x[i] - x, dz = S.z[i] - z, d = dx * dx + dz * dz; if (d < bd) { bd = d; k = i; } } let best = 1e18, bi = 0, bt = 0; for (let i = Math.max(0, k - 3); i < Math.min(S.n - 1, k + 3); i++) { const ax = S.x[i], az = S.z[i], ex = S.x[i + 1] - ax, ez = S.z[i + 1] - az, t = clamp(((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez), 0, 1), dx = ax + ex * t - x, dz = az + ez * t - z, d = dx * dx + dz * dz; if (d < best) { best = d; bi = i; bt = t; } }
+      const d = Math.sqrt(best); if (d > 78) continue; const tx = lerp(S.tx[bi], S.tx[bi + 1], bt), tz = lerp(S.tz[bi], S.tz[bi + 1], bt), cx = lerp(S.x[bi], S.x[bi + 1], bt), cz = lerp(S.z[bi], S.z[bi + 1], bt), lat = (x - cx) * -tz + (z - cz) * tx, b = lerp(S.b[bi], S.b[bi + 1], bt), y = lerp(S.y[bi], S.y[bi + 1], bt) + clamp(lat, -S.half - 1.5, S.half + 1.5) * b, w = 1 / (d * d * d + .2); W += w; Y += y * w; if (d < out.d) { out.d = d; out.lat = lat; out.half = S.half; out.s = lerp(S.s[bi], S.s[bi + 1], bt); out.S = S; out.tx = tx; out.tz = tz; out.b = b; } }
+    if (!out.S) return null; out.y = Y / W; return out;
+  }
+  function world(x, z) {
+    let h = natural(x, z); for (const p of c.pads) { const d = p.box ? Math.hypot(Math.max(0, Math.abs(x - ox - p.x) - p.box[0]), Math.max(0, Math.abs(z - oz - p.z) - p.box[1])) : Math.max(0, Math.hypot(x - ox - p.x, z - oz - p.z) - p.r); if (d < p.blend) h = lerp(p.y + oy, h, sm(0, p.blend, d)); }
+    const r = road(x, z); if (r) { const e = r.half + 1.6, w = 7 + Math.min(52, Math.abs(h - r.y) * 1.7); if (r.d < e + w) h = lerp(r.y - .02, h, sm(e, e + w, r.d)); } return h;
+  }
+  const height = (x, z) => world(x + ox, z + oz) - oy, roadAt = (x, z) => { const r = road(x + ox, z + oz); return r && { ...r, y: r.y - oy }; };
+  /* what covers the ground: grass, earth, rock, sand; whatever is left is snow. Road shoulders are painted in here. */
+  function splat(x, z, h, slope, o) {
+    const X = x + ox, Z = z + oz, H = h + oy, n = N(X / 34, Z / 34) + N(X / 9, Z / 9) * .5, big = M(X / 210, Z / 210); let rock = sm(.62, .98, slope + n * .12), snow = sm(205, 285, H + n * 16 + big * 30) * (1 - sm(.85, 1.15, slope)), sand = (1 - sm(1.4 * c.beach, 4.6 * c.beach, H - SEA + n * 1.6 * c.beach)) * (1 - rock * .7), dirt = sm(.18, .62, big * .8 + n * .42 + slope * .25) * .8 + sm(130, 215, H + n * 10) * .5;
+    const r = road(X, Z); if (r) { const s = 1 - sm(r.half + .5, r.half + 2.6 + n * 1.1, r.d); if (s > 0) { dirt = Math.max(dirt, s * 1.5); rock *= 1 - s; snow *= 1 - s * .8; sand *= 1 - s; } } if (o.path) { const s = o.path(x, z); dirt = Math.max(dirt, s * 1.4); }
+    rock = clamp(rock, 0, 1); snow = clamp(snow * (1 - rock), 0, 1); sand = clamp(sand * (1 - snow - rock), 0, 1); const rest = Math.max(0, 1 - rock - snow - sand); dirt = clamp(dirt, 0, 1) * rest; o[0] = rest - dirt; o[1] = dirt; o[2] = rock; o[3] = sand; return o;
+  }
+  const forest = (x, z) => { const X = x + ox, Z = z + oz; return N.fbm(X / 260 + 9, Z / 260, 3) + .1; }, wet = (x, z) => M((x + ox) / 520, (z + oz) / 520);
+  /* the ground as it is drawn up close: triangles on a 2 metre net. Feet and wheels use this, so they touch what you see. */
+  const mem = new Map(), at = (i, j) => { const k = (i + 32768) * 65536 + j + 32768; let v = mem.get(k); if (v === undefined) { if (mem.size > 60000) mem.clear(); mem.set(k, (v = height(i * 2, j * 2))); } return v; };
+  function surface(x, z) { const r = c.on?.roads !== false && road(x + ox, z + oz); if (r && r.d < r.half) return r.y - oy + .045; const i = Math.floor(x / 2), j = Math.floor(z / 2), u = x / 2 - i, v = z / 2 - j, a = at(i, j), b = at(i + 1, j), d = at(i, j + 1), e = at(i + 1, j + 1); return u + v < 1 ? a + (b - a) * u + (d - a) * v : e + (d - e) * (1 - u) + (b - e) * (1 - v); }
+  const normal = (x, z, e = .6) => { const a = surface(x + e, z) - surface(x - e, z), b = surface(x, z + e) - surface(x, z - e), l = Math.hypot(a, 2 * e, b); return [-a / l, 2 * e / l, -b / l]; };
+  const pieces = (x, z, R) => { const l = new Map(), X = x + ox, Z = z + oz; for (let a = -R; a <= R; a += BIN) for (let b = -R; b <= R; b += BIN) for (const S of near(X + a, Z + b)) l.set(S.key, S); return l; };
+  return { height, surface, normal, road: roadAt, splat, forest, wet, pieces, offset: c.offset, sea: c.sea, natural: (x, z) => natural(x + ox, z + oz) - oy };
+}

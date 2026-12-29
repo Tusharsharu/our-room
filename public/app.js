@@ -117,3 +117,93 @@ function loudness() {
   fx.setVolume(S.vol);
 }
 
+/* ---------- layout: every face stays 16:9; films and games take the whole window ---------- */
+const GAP = 12, AR = 16 / 9, still = matchMedia('(prefers-reduced-motion: reduce)');
+function fit(n, x, y, w, hh) {
+  let best = { tw: 0, cols: 1 };
+  for (let c = 1; c <= n; c++) { const r = Math.ceil(n / c), tw = Math.min((w - GAP * (c - 1)) / c, ((hh - GAP * (r - 1)) / r) * AR); if (tw > best.tw) best = { tw, cols: c }; }
+  const { tw, cols } = best, th = tw / AR, rows = Math.ceil(n / cols), top = y + (hh - rows * th - GAP * (rows - 1)) / 2;
+  return Array.from({ length: n }, (_, i) => { const r = Math.floor(i / cols), k = r === rows - 1 ? n - r * cols : cols; return [x + (w - k * tw - GAP * (k - 1)) / 2 + (i % cols) * (tw + GAP), top + r * (th + GAP), tw, th]; });
+}
+// Boxes jump to their new place at once and glide there with transforms, which stays smooth even while a film plays.
+const put = (el, b, on = true) => {
+  on = !!on && !!b; const was = el._b, seen = el.classList.contains('on'); el.classList.toggle('on', on); if (!b) return;
+  if (was && b.every((v, i) => Math.abs(v - was[i]) < .5)) return;
+  const live = seen && was ? el.getBoundingClientRect() : null, a = $('#area').getBoundingClientRect();
+  Object.assign(el.style, { left: b[0] + 'px', top: b[1] + 'px', width: b[2] + 'px', height: b[3] + 'px' }); el._b = b;
+  if (!live || !on || still.matches || !live.width) return;
+  el._fly?.cancel(); el._fly = el.animate([{ transform: `translate(${live.left - a.left - b[0]}px,${live.top - a.top - b[1]}px) scale(${live.width / b[2]},${live.height / b[3]})` }, { transform: 'none' }], { duration: 560, easing: 'cubic-bezier(.2,.85,.2,1)' });
+};
+const SIZE = { s: 170, m: 236, l: 320 };
+export function layout() {
+  const view = root.dataset.view, playing = view === 'room' && play.showing(), watching = view === 'room' && !playing && (S.screen || S.media?.mode === 'watch'), small0 = innerWidth < 760, big = (watching || playing) && !small0;
+  root.toggleAttribute('data-theatre', big); root.toggleAttribute('data-gaming', !!playing);
+  const A = $('#area'), W = A.clientWidth, H = A.clientHeight, small = W < 760;
+  const list = [...[...tiles.values()].filter((t) => t.id !== 'me'), tiles.get('me')].filter(Boolean), n = list.length;
+  const st = $('#stage'), sp_ = $('#strip'), pn = $('#panel'), gb = $('#gameBox'), song = view === 'room' && !watching && S.media, open = view === 'room' && S.panel, ar = S.screen || S.media?.kind === 'file' ? S.ar || AR : AR;
+  let T = [], stage = null, strip = null, panel = null, game = null, pip = false, hidden = false, dock = 0;
+  if (view === 'door') {
+    const w = Math.min(620, W, (H - 110) * AR), y = Math.max(0, (H - w / AR - 100) / 2); T = [[(W - w) / 2, y, w, w / AR]];
+    Object.assign($('#door').style, { top: A.offsetTop + y + w / AR + 14 + 'px', width: w + 'px' });
+  } else if (big) {
+    const f = S.ui.faces, want = open ? 336 : f === 'beside' ? SIZE[S.ui.size] : 0;
+    let w = W - (want ? want + GAP : 0), hh = H; if (!playing) { w = Math.min(w, H * ar); hh = w / ar; }
+    const sw = want ? Math.min(W - w - GAP, open ? 460 : 420) : 0, x = playing ? 0 : (W - w - (want ? GAP + sw : 0)) / 2, y = (H - hh) / 2, box = [x, y, w, hh];
+    if (playing) game = box; else stage = box;
+    const sx = x + w + GAP;
+    // with faces beside the picture, the buttons live under them and never cover it
+    if (sw >= 226 && H > 420) dock = 122; root.style.setProperty('--dx', A.offsetLeft + sx + 'px'); root.style.setProperty('--dw', sw + 'px');
+    if (open) { const cols = n > 1 ? 2 : 1, tw = f === 'hide' ? 0 : cols === 1 ? Math.min(sw, 260) : (sw - GAP) / 2, th = tw / AR, rows = Math.ceil(n / cols), y0 = playing ? 0 : 42, used = y0 + (f === 'hide' ? 0 : rows * (th + GAP)); T = list.map((_, i) => [sx + (cols === 1 ? (sw - tw) / 2 : (i % 2) * (tw + GAP)), y0 + Math.floor(i / 2) * (th + GAP), Math.max(1, tw), Math.max(1, th)]); panel = [sx, used, sw, H - used - dock]; hidden = f === 'hide'; }
+    else if (f === 'beside') T = fit(n, sx, 0, sw, H - dock);
+    else { const tw = SIZE[S.ui.size] * .92, th = tw / AR, c = S.ui.corner || 'br', bx = c[1] === 'r' ? x + w - tw - 16 : x + 16; T = list.map((_, i) => [bx, c[0] === 'b' ? y + hh - 16 - th - (n - 1 - i) * (th + 10) : y + 16 + i * (th + 10), tw, th]); hidden = f === 'hide'; pip = true; }
+    if (watching) { const sH = S.screen && !S.player?.dur ? 62 : 84; strip = [x, y + hh - sH, w, sH]; }
+  } else if ((watching || playing) && small) {
+    const h1 = playing ? H * (open ? .5 : .74) : Math.min(W / ar, H * .42), th = Math.min(84, H * .14); if (playing) game = [0, 0, W, h1]; else { stage = [0, 0, W, h1]; strip = [0, h1 + 8, W, 88]; } const y = h1 + (playing ? 8 : 104);
+    T = open ? fit(n, 0, y, W, th) : fit(n, 0, y, W, H - y); if (open) panel = [0, y + th + 8, W, H - y - th - 8];
+  } else if (open && small) { const th = Math.min(110, H * .2); T = fit(n, 0, 0, W, th); panel = [0, th + 8, W, H - th - 8]; }
+  else { const lw = open ? W - GAP - (S.panel === 'games' && S.game ? Math.max(560, W * .5) : Math.min(430, W * .42)) : W; if (open) panel = [lw + GAP, 0, W - lw - GAP, H];
+    if (n === 2 && !(small && H > W)) { const w = Math.min(lw, H * AR), hh = w / AR, x = (lw - w) / 2, y = (H - hh) / 2, pw = Math.max(150, w * .22), c = S.ui.corner || 'br'; T = [[x, y, w, hh], [c[1] === 'r' ? x + w - pw - 18 : x + 18, c[0] === 'b' ? y + hh - pw / AR - 18 : y + 18, pw, pw / AR]]; pip = true; }
+    else T = fit(n, 0, 0, lw, H); }
+  if (song) {
+    const slot = open && S.panel === 'music' && $('#musicSlot');
+    if (slot) { const pad = small ? 15 : 21, w = panel[2] - pad * 2, hh = Math.min(w / AR, innerHeight * .34); slot.style.height = hh + 'px'; stage = [panel[0] + pad, panel[1] + (small ? 63 : 67), w, hh]; } else { const w = Math.min(big ? 220 : 280, W * .4); stage = big ? [16, 16, w, w / AR] : [T[0][0] + 14, T[0][1] + 14, w, w / AR]; }
+    if (S.media.kind === 'file' && S.media.audio) stage = slot ? stage : null;
+  }
+  list.forEach((t, i) => { put(t.el, T[i], !hidden); t.el.classList.toggle('pip', pip && (big || t.id === 'me')); t.el.classList.toggle('tiny', T[i][2] < 200); });
+  put(st, stage, stage); put(sp_, strip, strip); sp_.classList.toggle('under', !big); put(pn, panel, panel); put(gb, game, game);
+  root.toggleAttribute('data-dock', !!dock); st.style.zIndex = song ? 6 : 3; play.resize(); wake();
+}
+/* controls step aside while you watch */
+let sleep = 0;
+function wake(e) {
+  if (document.pointerLockElement) return; root.removeAttribute('data-idle'); clearTimeout(sleep); if (!root.hasAttribute('data-theatre') && !root.hasAttribute('data-full') || !S.ui.hide) return;
+  const gaming = root.hasAttribute('data-gaming'); if (gaming && e?.type === 'mousemove' && e.clientY > 56 && e.clientY < innerHeight - 90 && !e.target.closest?.('#bar,.top')) return void (sleep = setTimeout(doze, 500));
+  sleep = setTimeout(doze, gaming ? 1600 : 2600);
+}
+const doze = () => { if ($('.pop,.modal') || (!root.hasAttribute('data-theatre') && S.panel) || document.querySelector('#bar:hover,#strip:hover,.top:hover') || (!root.hasAttribute('data-gaming') && document.activeElement?.closest?.('#strip input'))) return void (sleep = setTimeout(doze, 1200)); root.setAttribute('data-idle', ''); };
+for (const k of ['mousemove', 'touchstart']) addEventListener(k, wake, { passive: true }); addEventListener('keydown', (e) => { if (!root.hasAttribute('data-gaming') || e.key === 'Escape') wake(e); });
+/* drag your small picture to any corner */
+$('#area').addEventListener('pointerdown', (e) => {
+  const t = e.target.closest('.tile.pip'); if (!t || e.target.closest('button')) return; const x0 = e.clientX, y0 = e.clientY; t.setPointerCapture(e.pointerId); let far = false;
+  const move = (m) => { if (Math.hypot(m.clientX - x0, m.clientY - y0) > 5) far = true; if (far) t.style.translate = `${m.clientX - x0}px ${m.clientY - y0}px`; };
+  const end = (m) => { t.removeEventListener('pointermove', move); if (!far) return; const b = t.getBoundingClientRect(), a = $('#area').getBoundingClientRect(); S.ui.corner = (b.top + b.height / 2 > a.top + a.height / 2 ? 'b' : 't') + (b.left + b.width / 2 > a.left + a.width / 2 ? 'r' : 'l'); t.style.translate = ''; saveUi(); t._b && (t._b = [b.left - a.left, b.top - a.top, b.width, b.height]); layout(); };
+  t.addEventListener('pointermove', move); t.addEventListener('pointerup', end, { once: true }); t.addEventListener('pointercancel', end, { once: true });
+});
+
+/* cut off the black bars around a shared film, so the film itself fills the screen */
+const eye = Object.assign(document.createElement('canvas'), { width: 96, height: 54 }).getContext('2d', { willReadFrequently: true }); let looksBack = [], cut = [0, 0, 0, 0];
+function trimBars() {
+  const v = $('#shareVideo'), on = S.ui.trim && S.screen && v.videoWidth; if (!on) { looksBack = []; return setCut([0, 0, 0, 0]); }
+  let d; try { eye.drawImage(v, 0, 0, 96, 54); d = eye.getImageData(0, 0, 96, 54).data; } catch { return; }
+  const lit = (x, y) => { const i = (y * 96 + x) * 4; return d[i] + d[i + 1] + d[i + 2] > 54; }, row = (y) => { for (let x = 0; x < 96; x++) if (lit(x, y)) return true; }, col = (x) => { for (let y = 0; y < 54; y++) if (lit(x, y)) return true; };
+  let t = 0, b = 0, l = 0, r = 0; while (t < 27 && !row(t)) t++; if (t === 27) return; while (b < 26 && !row(53 - b)) b++; while (l < 48 && !col(l)) l++; while (r < 47 && !col(95 - r)) r++;
+  looksBack = [...looksBack, [t, r, b, l]].slice(-14); if (looksBack.length < 4) return;
+  const m = [0, 1, 2, 3].map((k) => Math.min(...looksBack.map((q) => q[k]))); setCut([m[0] / 54, m[1] / 96, m[2] / 54, m[3] / 96].map((q) => (q > .012 && q < .34 ? q : 0)));
+}
+function setCut(c) {
+  const v = $('#shareVideo'), ar = v.videoWidth ? (v.videoWidth * (1 - c[1] - c[3])) / (v.videoHeight * (1 - c[0] - c[2])) : AR; if (c.every((q, i) => Math.abs(q - cut[i]) < .004) && Math.abs((S.ar || AR) - ar) < .02) return;
+  cut = c; S.ar = Math.min(2.6, Math.max(1.2, ar)); v.style.objectViewBox = c.some(Boolean) ? `inset(${c.map((q) => (q * 100).toFixed(2) + '%').join(' ')})` : ''; if (S.screen || S.media?.kind === 'file') layout();
+}
+setInterval(trimBars, 900); $('#shareVideo').addEventListener('resize', () => { looksBack = []; trimBars(); });
+addEventListener('resize', layout);
+

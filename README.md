@@ -66,3 +66,30 @@ Turn the whole room into a birthday, an anniversary, an appreciation night or a 
 |---|---|---|
 | ![Party themes](docs/screenshots/party.jpg) | ![Shared notes](docs/screenshots/notes.jpg) | ![Room settings](docs/screenshots/settings.jpg) |
 
+## Games
+
+Fourteen games open right inside the room while the call keeps going.
+
+![Games panel](docs/screenshots/games.jpg)
+
+| Game | What you do |
+|---|---|
+| **The Last Light** | Explore an open world on foot or by jeep and light five beacons |
+| **The Long Way Home** | Walk an old valley together and find its letters |
+| **Coast Run** | Race three laps by the sea |
+| **Detective** | Search the room, question people and solve the case |
+| **Courtroom** | One side defends, the other prosecutes |
+| **Tennis, Badminton** | Play a match on a 3D court |
+| **Carrom, Chess, Ludo** | Classic board games in 3D |
+| **Four in a row, Draw and guess, Fastest tap, Truth or dare** | Quick party games |
+
+In the 3D and board games, the computer takes the empty seat when you are alone. With more people in the room, everyone chooses whether to play or watch.
+
+| | |
+|---|---|
+| ![The Last Light](docs/screenshots/the-last-light.jpg) **The Last Light** | ![The Long Way Home](docs/screenshots/the-long-way-home.jpg) **The Long Way Home** |
+| ![Coast Run](docs/screenshots/coast-run.jpg) **Coast Run** | ![Detective](docs/screenshots/detective.jpg) **Detective** |
+| ![Courtroom](docs/screenshots/courtroom.jpg) **Courtroom** | ![Tennis](docs/screenshots/tennis.jpg) **Tennis** |
+| ![Chess](docs/screenshots/chess.jpg) **Chess** | ![Carrom](docs/screenshots/carrom.jpg) **Carrom** |
+| ![Ludo](docs/screenshots/ludo.jpg) **Ludo** | |
+

@@ -74,11 +74,11 @@ function dress() {
   for (const t of tiles.values()) {
     const p = t.id === 'me' ? { name: S.name || 'You', mic: S.mic, cam: S.cam, pic: S.pic, hue: S.hue } : S.people.get(t.id); if (!p) continue;
     t.el.classList.toggle('nocam', !p.cam); $('.ava', t.el).textContent = p.pic ? '' : initials(p.name); $('.ava', t.el).classList.toggle('pic', !!p.pic); $('.ava', t.el).style.backgroundImage = p.pic ? `url(${p.pic})` : ''; if (p.hue != null) $('.ava', t.el).style.setProperty('--h', p.hue);
-    $('.tag', t.el).replaceChildren(...[p.mic ? null : icon('micoff'), t.id === 'me' ? 'You' : p.name].filter(Boolean));
+    const tag = (p.mic ? '' : '-') + (t.id === 'me' ? 'You' : p.name); if (t.tag !== tag) { t.tag = tag; $('.tag', t.el).replaceChildren(...[p.mic ? null : icon('micoff'), t.id === 'me' ? 'You' : p.name].filter(Boolean)); }
     const who = S.party?.who?.toLowerCase(); t.el.classList.toggle('star', !!who && (p.name || '').toLowerCase() === who);
   }
 }
-const camera = new Camera((t) => { for (const x of mine.getVideoTracks()) if (x !== t) mine.removeTrack(x); if (!mine.getVideoTracks().includes(t)) mine.addTrack(t); t.contentHint = 'motion'; mesh?.set(CAM, t); const v = tiles.get('me')?.v; if (v) { v.srcObject = mine; v.play().catch(() => {}); } });
+const camera = new Camera((t) => { for (const x of mine.getVideoTracks()) if (x !== t) mine.removeTrack(x); if (!mine.getVideoTracks().includes(t)) mine.addTrack(t); t.contentHint = 'motion'; mesh?.set(CAM, t); const v = tiles.get('me')?.v; if (v) showMe(v); });
 camera.onError = (m) => toast(m);
 async function getMedia(kind, on) {
   const lane = kind === 'audio' ? MIC : CAM, old = mine.getTracks().find((t) => t.kind === kind);
@@ -94,7 +94,9 @@ async function getMedia(kind, on) {
   }
 }
 async function flip(k) { const want = !S[k]; S[k] = want; bar(); if (!(await getMedia(k === 'mic' ? 'audio' : 'video', want)) && want) S[k] = false; sync(); runReader(); }
-function sync() { tile('me', S.name || 'You').v.srcObject = mine; send('state', { mic: S.mic, cam: S.cam }); dress(); bar(); }
+// giving a video the stream it already has restarts it and it blinks, so that only happens when it is new
+const showMe = (v) => { if (v.srcObject !== mine) v.srcObject = mine; if (v.paused) v.play().catch(() => {}); };
+function sync() { showMe(tile('me', S.name || 'You').v); send('state', { mic: S.mic, cam: S.cam }); dress(); bar(); }
 
 /* who is talking: lights up their tile, and lowers the film or song a little */
 const ears = new Map(); let talkedAt = 0;
@@ -218,11 +220,16 @@ addEventListener('resize', layout);
 // Few things up front. The rest is one tap away in More.
 const APPS = [['share', 'Share'], ['watch', 'Watch'], ['games', 'Games'], ['chat', 'Chat']];
 const MORE = [['music', 'Music'], ['party', 'Party'], ['photos', 'Photos'], ['notes', 'Notes'], ['looks', 'Camera looks', 'wow'], ['gestures', 'Gestures', 'hand'], ['style', 'Settings', 'style']];
+// swaps only the buttons that changed, so nothing else redraws
+function freshen(el, next) {
+  if (el.children.length !== next.length || next.some((n, i) => n.children.length !== el.children[i].children.length)) return el.replaceChildren(...next);
+  next.forEach((n, i) => [...n.children].forEach((b, k) => { const old = el.children[i].children[k]; if (old.outerHTML !== b.outerHTML) old.replaceWith(b); }));
+}
 function bar() {
   const b = (k, lab, ic, cls, fn, more) => h('button.it' + cls, { 'aria-label': lab, title: lab, onclick: fn, id: 'b-' + k }, icon(ic), more), pod = (...k) => h('div.pod.gl', {}, ...k), inRoom = root.dataset.view === 'room';
   const extra = MORE.find(([k]) => k === S.panel), on = (k) => (k === 'share' ? S.screen?.by === S.id : S.panel === k);
   const first = pod(b('mic', S.mic ? 'Turn microphone off' : 'Turn microphone on', S.mic ? 'mic' : 'micoff', S.mic ? '.ico' : '.ico.off', () => flip('mic')), b('cam', S.cam ? 'Turn camera off' : 'Turn camera on', S.cam ? 'cam' : 'camoff', S.cam ? '.ico' : '.ico.off', () => flip('cam')), !inRoom && b('looks', 'Camera looks', 'wow', '.ico', looksPop));
-  $('#bar').replaceChildren(...(root.dataset.view === 'home' ? [] : inRoom ? [first,
+  freshen($('#bar'), (root.dataset.view === 'home' ? [] : inRoom ? [first,
     pod(APPS.map(([k, n]) => b(k, n, k, on(k) ? '.on' : '', () => (k === 'share' ? sharePop() : k === 'games' && S.game && !S.game.lobby && play.big(S.game.type) ? play.toggle() : openPanel(S.panel === k ? null : k)), [h('span.lb', {}, n), k === 'chat' && S.unread ? h('span.n', {}, S.unread) : null])),
       b('more', extra ? extra[1] : 'More', extra ? extra[2] || extra[0] : 'more', extra ? '.on' : '', morePop, h('span.lb', {}, extra ? extra[1] : 'More'))),
     pod(b('end', 'Leave', 'end', '.end', leave, h('span', {}, 'Leave')))] : [first]));

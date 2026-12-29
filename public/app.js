@@ -532,3 +532,28 @@ function profile() {
   $('#modals').append(m);
 }
 
+/* ---------- settings: this room, how it looks, games, you ---------- */
+function sure(title, text, acts) { const m = h('div.modal', { onclick: (e) => e.target === m && m.remove() }, h('section.gl', { role: 'alertdialog', 'aria-label': title }, h('h2', {}, title), h('p', {}, text), h('div.acts2', {}, acts.map(([n, fn, cls]) => h('button.go' + (cls || ''), { onclick: () => { m.remove(); fn(); } }, n)), h('button.go.soft', { onclick: () => m.remove() }, 'Cancel')))); $('#modals').append(m); $('button', m).focus(); return m; }
+const erase = (x) => fetch('/api/erase', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: x.code, key: x.key }) }).then((y) => y.json()).catch(() => ({ error: 'Could not reach the server.' }));
+async function forget(c) { roomCut(c); try { for (const k of ['ui.', 'pass.']) localStorage.removeItem('room.' + k + c); } catch {} await box('readwrite', (s) => s.delete(c)); await box('readwrite', (s) => s.delete('own-wall:' + c)); }
+const askDelete = (x, done) => !x.key ? sure(`Remove ${roomLabel(x)}?`, 'It leaves your list. You can join again with the code.', [['Remove from my list', async () => { await forget(x.code); done(); }]]) : sure(`Delete ${roomLabel(x)}?`, 'Remove it from your list only, or erase its chat, notes, photos and saved games for everyone.', [['Remove from my list', async () => { await forget(x.code); done(); }], ['Erase for everyone', async () => { const e = await erase(x); if (e.error) return toast(e.error); await forget(x.code); done(); }, '.danger']]);
+const resetLook = async () => { Object.assign(S.ui, JSON.parse(JSON.stringify(FRESH))); saveUi(); await box('readwrite', (s) => s.delete(wallKey)); dressRoom(); camera.set(S.ui.look); looksBack = []; trimBars(); layout(); };
+function gamesUi() {
+  const w = (() => { try { return JSON.parse(localStorage.getItem('room.world') || '{}'); } catch { return {}; } })(), setW = (o) => { try { localStorage.setItem('room.world', JSON.stringify({ ...w, ...o })); } catch {} };
+  return [choice('Picture quality', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], w.quality || 'medium', (k) => { setW({ quality: k }); play.quality(k); }), h('small.muted', {}, 'Lower it if a game feels slow.'),
+    choice('Looking around', [['free', 'Move the mouse'], ['drag', 'Hold and drag']], mem.get('look', 'free'), (k) => mem.set('look', k)), h('label.vol', {}, 'Mouse speed', range(mem.get('lookSpeed', 1) * 50, 100, 'Mouse speed', (v) => mem.set('lookSpeed', Math.max(.1, v / 50)))), h('small.muted', {}, 'For The Last Light and The Long Way Home. Click once in the game to lock the mouse, press Esc to free it.')];
+}
+function youUi() {
+  const st = mem.get('start', { mic: true, cam: true });
+  return [h('button.go.soft.mep', { onclick: () => { [...document.querySelectorAll('.modal')].forEach((m) => m.remove()); profile(); } }, face(me), 'Open your profile'), sw('Join with the microphone on', st.mic, (v) => mem.set('start', { ...mem.get('start', st), mic: v })), sw('Join with the camera on', st.cam, (v) => mem.set('start', { ...mem.get('start', st), cam: v })), sw('Dark mode', S.dark, () => $('#theme').click()), h('button.go.soft.curator', { onclick: () => { [...document.querySelectorAll('.modal')].forEach((x) => x.remove()); curatorDesk(); } }, icon('person'), 'Curator desk')];
+}
+function roomUi() {
+  const x = roomOf(code) || {}, n = h('input', { value: S.room.name || x.name || '', maxLength: 30, placeholder: 'Our room', 'aria-label': 'Room name' });
+  if (!S.home) return [h('p.muted', {}, 'Only the people this room belongs to can change it.')];
+  return [h('form.say', { onsubmit: (e) => { e.preventDefault(); send('room', { name: n.value.trim() }); toast('Room name saved'); } }, n, h('button.go', {}, 'Save')), sw('Pin this room', !!x.pin, (v) => { roomSet(code, { pin: v }); send('room', { pin: v }); }, 'It stays on top, and keeps its queue, your unfinished game and everything else for next time.'),
+    h('h3', {}, 'Start fresh'), h('button.go.soft', { onclick: () => sure('Reset how it looks?', 'Background, colours, face sizes and camera looks go back to the start. Only for you.', [['Reset looks', async () => { await resetLook(); panel(); toast('Back to the start'); }]]) }, 'Reset how it looks'),
+    h('button.go.soft', { onclick: () => sure('Clear this room?', 'Chat, notes, photos, the queue and saved games are erased for everyone in this room.', [['Clear the room', () => send('clear'), '.danger']]) }, 'Clear chat, notes and photos'), x.key && h('button.go.soft.dangerous', { onclick: () => askDelete(x, () => { wantOut = true; location.href = '/'; }) }, 'Delete this room')];
+}
+const TABS = [['room', 'Room'], ['look', 'Look'], ['games', 'Games'], ['you', 'You']];
+function settingsUi() { const t = S.setTab || 'look'; return [h('div.seg', { role: 'tablist' }, TABS.map(([k, n]) => h('button', { role: 'tab', 'aria-selected': String(k === t), onclick: () => { S.setTab = k; panel(); $('#panelBody').scrollTop = 0; } }, n))), ...{ room: roomUi, look: styleUi, games: gamesUi, you: youUi }[t]()]; }
+

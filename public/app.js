@@ -557,3 +557,21 @@ function roomUi() {
 const TABS = [['room', 'Room'], ['look', 'Look'], ['games', 'Games'], ['you', 'You']];
 function settingsUi() { const t = S.setTab || 'look'; return [h('div.seg', { role: 'tablist' }, TABS.map(([k, n]) => h('button', { role: 'tab', 'aria-selected': String(k === t), onclick: () => { S.setTab = k; panel(); $('#panelBody').scrollTop = 0; } }, n))), ...{ room: roomUi, look: styleUi, games: gamesUi, you: youUi }[t]()]; }
 
+/* ---------- curator desk ---------- */
+async function curatorDesk() {
+  const m = h('div.modal', { onclick: (e) => e.target === m && m.remove() }, h('section.gl.sets.wide', { role: 'dialog', 'aria-label': 'Curator desk' }, h('div.ph', {}, h('h2', {}, 'Curator desk'), ib('x', 'Close', () => m.remove())), h('div.scrolly.desk', {}))); $('#modals').append(m);
+  const body = $('.desk', m);
+  const show = (r) => body.replaceChildren(
+    h('p.muted', {}, `${r.accounts.length} ${r.accounts.length === 1 ? 'person' : 'people'}. Passwords are never shown, not even here \u2014 they are kept as one-way scrambles so no one can read them.`),
+    h('div.filt', {}, (() => { const s = h('input', { placeholder: 'Search name, username, email, room', 'aria-label': 'Search accounts' }); s.oninput = () => { const q = s.value.toLowerCase(); for (const c of body.querySelectorAll('.acct')) c.hidden = !!q && !c.dataset.find.includes(q); }; return s; })()),
+    h('div.accts', {}, r.accounts.map((x) => h('div.acct', { 'data-find': [x.name, x.user, x.email, x.google, ...x.rooms.map((y) => y.name)].filter(Boolean).join(' ').toLowerCase() },
+      face({ name: x.name, hue: x.hue, pic: x.pic }), h('div.grow', {},
+        h('b', {}, x.name, x.id === r.me ? h('span.you', {}, 'you') : null), h('small', {}, [x.user ? '@' + x.user : null, x.email && x.email + (x.emailOk ? '' : ' (not verified)'), x.google && x.google.toLowerCase() !== x.email ? x.google : null].filter(Boolean).join(' \u00b7 ') || 'Google only'),
+        h('small', {}, `Joined ${since(x.at)} \u00b7 ${x.rooms.length} ${x.rooms.length === 1 ? 'room' : 'rooms'}`),
+        x.rooms.length ? h('div.tags', {}, x.rooms.slice(0, 12).map((y) => h('span', { title: (y.mine ? 'Owns' : 'Guest in') + ' \u00b7 code ' + showCode(y.code) }, (y.pin ? '\u2605 ' : '') + (y.name || showCode(y.code)) + (y.mine ? '' : ' \u00b7 guest')))) : null)))));
+  const gate = () => { const pw = h('input', { type: 'password', placeholder: 'Curator password', autocomplete: 'off', 'aria-label': 'Curator password' }), err = h('p.err', { role: 'alert' }),
+    f = h('form.gate', { onsubmit: async (e) => { e.preventDefault(); const b = $('button', f); b.disabled = true; err.textContent = ''; const r = await post('desk', { pass: pw.value }); b.disabled = false; if (r.error) { err.textContent = r.error; pw.select(); return; } show(r); } }, h('p.muted', {}, 'This is your own curator password, not anyone\u2019s account password.'), pw, err, h('button.go', {}, 'Open'));
+    body.replaceChildren(f); setTimeout(() => pw.focus(), 60); };
+  gate();
+}
+

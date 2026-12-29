@@ -30,3 +30,39 @@ Every room has one link that never changes, so you come back to the same place e
 |---|---|
 | ![Sign in](docs/screenshots/sign-in.jpg) | ![A room in light mode](docs/screenshots/light-mode.jpg) |
 
+## Inside a room
+
+### Video calls and chat
+
+Up to 8 people can join a room. Voice and video normally travel straight between browsers. On a weak network the picture quality drops first, so the voices stay clear.
+
+![Video call with chat open](docs/screenshots/chat.jpg)
+
+### Watch and listen together
+
+- **Share a browser tab**, a window or the whole screen.
+- **Paste a YouTube link** and it plays at the same second for everyone.
+- **Play a film or song** from your own laptop.
+- **Connect Spotify** and listen along, each person through their own account.
+- **Voices come first.** Sound can lower itself while someone is talking.
+
+A small companion Chrome extension adds play, pause, seek, speed, subtitles and volume for a shared tab, right inside the room.
+
+![Watch together panel](docs/screenshots/watch.jpg)
+
+### Camera looks and gestures
+
+Pick from 10 filters, even out the light, blur your background or replace it with a picture. Turn on gestures and a thumbs up, a heart made with both hands or a kiss becomes an effect on screen. Gestures are recognised on your own device.
+
+| Camera looks | Gestures |
+|---|---|
+| ![Camera looks](docs/screenshots/camera-looks.jpg) | ![Gestures](docs/screenshots/gestures.jpg) |
+
+### Parties, notes and your own style
+
+Turn the whole room into a birthday, an anniversary, an appreciation night or a dance floor. Keep shared notes and photos. Change the background, colours and layout just for yourself.
+
+| Party | Notes | Settings |
+|---|---|---|
+| ![Party themes](docs/screenshots/party.jpg) | ![Shared notes](docs/screenshots/notes.jpg) | ![Room settings](docs/screenshots/settings.jpg) |
+

@@ -119,3 +119,36 @@ The outdoor 3D games run on a custom world engine built on three.js, in `public/
 
 The server introduces people to each other and keeps shared state such as the queue, chat and games in step.
 
+## Run it on your computer
+
+You need [Node.js](https://nodejs.org) 20 or newer.
+
+```bash
+git clone https://github.com/Tusharsharu/our-room.git
+cd our-room
+npm install
+npm start
+```
+
+Open http://localhost:3000 in Chrome and create an account. The email code is printed in the terminal while you run it locally. To try a call, open the room link in a second browser window.
+
+Hosting and optional services are covered in [SETUP.md](SETUP.md), written in Hinglish.
+
+## Project structure
+
+```
+server.js       Web server, rooms and live sync
+accounts.js     Accounts and the rooms that belong to them
+games.js        Server-side rules for the games
+public/         The web app
+public/games/   3D and board games, and the world engine
+public/vendor/  Third-party libraries with their licenses
+tab-remote/     Chrome extension for shared tab controls
+docs/           Screenshots
+```
+
+## Copyright
+
+Our Room was designed and built by Tushar Sharu.
+
+© 2026 Tushar Sharu. All rights reserved. Unauthorised copying, reuse or redistribution of this app or its code is prohibited. Third-party libraries and fonts keep their own licenses.

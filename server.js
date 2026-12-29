@@ -150,3 +150,107 @@ async function titleOf(r, item) {
   } catch {}
 }
 
+/* ---------- what people can do ---------- */
+const PLAYER = ['toggle', 'skip', 'seek', 'next', 'cc', 'rate'];
+const DO = {
+  signal(r, p, m) { const to = r.people.get(m.to); if (to) tell(to, { t: 'signal', from: p.id, data: m.data }); },
+  state(r, p, m) { p.mic = !!m.mic; p.cam = !!m.cam; all(r, { t: 'state', id: p.id, mic: p.mic, cam: p.cam }, p.id); },
+  admit(r, p, m) {
+    const w = r.waiting.get(m.id); if (!w || !p.home) return;
+    r.waiting.delete(w.id); all(r, { t: 'unknock', id: w.id });
+    if (m.ok) enter(r, w); else { tell(w, { t: 'denied' }); w.ws.close(); }
+  },
+  remove(r, p, m) { const x = r.people.get(m.id); if (x && p.home && !x.home) { r.passes.clear(); tell(x, { t: 'denied' }); x.ws.close(); } },
+  chat(r, p, m) { const text = str(m.text, 1000); if (!text) return; const c = { id: uid(4), by: p.id, name: p.name, text, at: Date.now() }; r.chat = [...r.chat, c].slice(-200); all(r, { t: 'chat', msg: c }); save(r); },
+  notes(r, p, m) { if (typeof m.text !== 'string') return; r.notes = m.text.slice(0, 20000); all(r, { t: 'notes', text: r.notes }, p.id); save(r); },
+  photo(r, p, m) {
+    if (typeof m.data !== 'string' || m.data.length > 900e3 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.data)) return;
+    const x = { id: uid(4), name: (p.home && str(m.name, 24)) || p.name, data: m.data };
+    if (r.photos.some((q) => q.data === x.data)) return; r.photos = [...r.photos, x].slice(-30); all(r, { t: 'photo', photo: x }); save(r);
+  },
+  unphoto(r, p, m) { r.photos = r.photos.filter((x) => x.id !== m.id); all(r, { t: 'unphoto', id: m.id }); save(r); },
+  // Free hosts forget files when they sleep. The couple's own browsers keep a copy and bring it back.
+  restore(r, p, m) {
+    if (!p.home || +m.cleared > r.cleared && ((r.cleared = +m.cleared), false)) return;
+    if (!r.last && m.last && games.has(m.last.type) && m.last.state && JSON.stringify(m.last).length < 60e3 && !(m.last.at < r.cleared)) { r.last = { type: m.last.type, state: m.last.state, names: Array.isArray(m.last.names) ? m.last.names.slice(0, 8) : [], at: +m.last.at || Date.now() }; all(r, { t: 'room', room: info(r) }); }
+    if (r.chat.length || r.notes) return;
+    r.notes = typeof m.notes === 'string' ? m.notes.slice(0, 20000) : '';
+    r.chat = (Array.isArray(m.chat) ? m.chat : []).slice(-200).map((c) => ({ id: uid(4), by: null, name: str(c?.name, 24), text: str(c?.text, 1000), at: +c?.at || 0 })).filter((c) => c.text);
+    all(r, { t: 'restored', notes: r.notes, chat: r.chat }); save(r);
+  },
+  room(r, p, m) { if (!p.home) return; if (typeof m.name === 'string') r.name = str(m.name, 30); if (typeof m.pin === 'boolean') r.pin = m.pin; all(r, { t: 'room', room: info(r) }); save(r); },
+  clear(r, p) { if (p.home) clear(r); },
+  // the account has a new name, picture or colour
+  async rename(r, p) { const u = await acc.load(p.uid).catch(() => null); if (!u || !p.in) return; p.name = u.name; p.pic = u.pic || null; p.hue = u.hue; all(r, { t: 'named', id: p.id, name: p.name, pic: p.pic, hue: p.hue }); },
+  gesture(r, p, m) { if (['slap', 'kiss', 'heart', 'thumb', 'peace'].includes(m.kind)) all(r, { t: 'gesture', kind: m.kind, id: p.id, to: r.people.has(m.to) ? m.to : null, dir: m.dir < 0 ? -1 : 1 }); },
+  rt(r, p, m) { all(r, { t: 'rt', from: p.id, d: m.d }, p.id); },
+  spot(r, p, m) {
+    const x = m.s; if (!x) { if (r.spot?.by === p.id) { r.spot = null; all(r, { t: 'spot', spot: null }); } return; }
+    if (!/^spotify:(track|episode):\w+$/.test(x.uri)) return;
+    r.spot = { by: p.id, name: p.name, uri: x.uri, title: str(x.title, 120), artist: str(x.artist, 120), img: /^https:\/\/i\.scdn\.co\//.test(x.img) ? x.img : null, playing: !!x.playing, pos: num(x.pos, 0, 1e8), dur: num(x.dur, 0, 1e8), at: Date.now() };
+    all(r, { t: 'spot', spot: r.spot, now: Date.now() });
+  },
+  spotctl(r, p, m) { const to = r.spot && r.people.get(r.spot.by); if (to && ['play', 'pause', 'next', 'prev', 'uri'].includes(m.do)) tell(to, { t: 'spotctl', do: m.do, uri: str(m.uri, 80) }); },
+  react(r, p, m) { if (['heart', 'star', 'party', 'wow'].includes(m.kind)) all(r, { t: 'react', kind: m.kind, id: p.id }); },
+
+  screen(r, p, m) {
+    if (m.on) { r.screen = { by: p.id, control: !!m.control }; if (r.media?.mode === 'watch' && r.media.playing) { r.media.pos = posOf(r.media); r.media.playing = false; pushMedia(r); } }
+    else if (r.screen?.by === p.id) r.screen = null; else return;
+    all(r, { t: 'screen', screen: r.screen });
+  },
+  // Someone else steering the shared tab.
+  // Play, pause and seek are open to everyone, like in Watch. Clicks and typing are not.
+  remote(r, p, m) { const s = r.screen, to = s && r.people.get(s.by); if (to && to !== p && (s.control || PLAYER.includes(m.cmd?.do))) tell(to, { t: 'remote', cmd: m.cmd }); },
+  player(r, p, m) {
+    if (r.screen?.by !== p.id) return; const x = m.p;
+    r.player = x && { title: str(x.title, 120), paused: !!x.paused, t: num(x.t, 0, 1e6), dur: num(x.dur, 0, 1e6), rate: num(x.rate, .25, 4), next: !!x.next, cc: !!x.cc, ccOn: !!x.ccOn };
+    all(r, { t: 'player', player: r.player }, p.id);
+  },
+
+  add(r, p, m) {
+    const item = { id: uid(4), by: p.id, name: p.name, title: str(m.title, 120) || 'YouTube video' };
+    if (m.kind === 'yt' && /^[\w-]{11}$/.test(m.yt)) Object.assign(item, { kind: 'yt', yt: m.yt });
+    else if (m.kind === 'file' && /^[\w-]{4,40}$/.test(m.ref)) Object.assign(item, { kind: 'file', ref: m.ref, audio: !!m.audio });
+    else return;
+    const mode = m.mode === 'music' ? 'music' : 'watch';
+    if (!r.media || m.now) play(r, item, mode); else if (r.queue.length < 50) { r.queue.push(item); pushMedia(r); }
+    if (item.kind === 'yt') titleOf(r, item);
+  },
+  ctl(r, p, m) {
+    const x = r.media; if (!x) return;
+    if (m.do === 'play' || m.do === 'pause') { x.pos = posOf(x); x.at = Date.now(); x.playing = m.do === 'play'; }
+    else if (m.do === 'seek') { x.pos = num(m.to, 0, 1e6); x.at = Date.now(); }
+    else if (m.do === 'mode') x.mode = m.mode === 'music' ? 'music' : 'watch';
+    else if (m.do === 'next' || (m.do === 'ended' && m.id === x.id)) return next(r);
+    else if (m.do === 'stop') { r.media = null; r.queue = []; }
+    else if (m.do === 'drop') r.queue = r.queue.filter((q) => q.id !== m.id);
+    else if (m.do === 'jump') { const q = r.queue.find((q) => q.id === m.id); if (q) { r.queue = r.queue.filter((z) => z !== q); return play(r, q); } }
+    else if (m.do === 'dur' && m.id === x.id) { if (x.dur) return; x.dur = num(m.dur, 0, 1e6); }
+    else return;
+    pushMedia(r);
+  },
+
+  party(r, p, m) {
+    if (m.do === 'start' && ['birthday', 'appreciation', 'anniversary', 'dance'].includes(m.type)) r.party = { id: uid(4), type: m.type, who: str(m.who, 40), msg: str(m.msg, 120), by: p.name, at: Date.now(), candles: [1, 1, 1, 1, 1], notes: [] };
+    else if (!r.party) return;
+    else if (m.do === 'stop') r.party = null;
+    else if (m.do === 'blow') { const lit = r.party.candles.map((c, i) => (c ? i : -1)).filter((i) => i >= 0); const i = lit.includes(m.i) ? m.i : lit[0]; if (i === undefined) return; r.party.candles[i] = 0; }
+    else if (m.do === 'light') r.party.candles = [1, 1, 1, 1, 1];
+    else if (m.do === 'note') { const text = str(m.text, 160); if (!text) return; r.party.notes = [...r.party.notes, { id: uid(4), name: p.name, text }].slice(-40); }
+    else return;
+    all(r, { t: 'party', party: r.party, now: Date.now() });
+  },
+
+  game(r, p, m) {
+    if (m.do === 'start' && games.has(m.type)) { note(r); r.game = games.start(m.type, ids(r), p.id, Object.fromEntries([...r.people.values()].map((x) => [x.id, x.name])), m.resume ? r.last : null); }
+    else if (m.do === 'stop') { note(r); r.game = null; save(r); all(r, { t: 'room', room: info(r) }); }
+    else if (m.do === 'stroke') {
+      const g = r.game, s = m.s; if (g?.type !== 'draw' || g.drawer !== p.id || g.reveal || !Array.isArray(s?.p) || s.p.length > 400 || g.strokes.length > 3000) return;
+      const k = { c: /^#[0-9a-f]{6}$/.test(s.c) ? s.c : '#111111', w: num(s.w, 1, 40), p: s.p.map((n) => num(n, -50, 1050)) };
+      g.strokes.push(k); return all(r, { t: 'stroke', s: k }, p.id);
+    } else if (r.game) r.game = games.act(r.game, p.id, m, ids(r)); else return;
+    pushGame(r);
+  }
+};
+setInterval(() => { for (const r of rooms.values()) if (r.game && r.people.size && games.tick(r.game, ids(r))) pushGame(r); }, 100).unref();
+

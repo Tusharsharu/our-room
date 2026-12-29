@@ -133,3 +133,20 @@ function leave(p) {
   if (!r.people.size) { save(r); if (r.pin) { r.queue = r.queue.filter((q) => q.kind === 'yt'); if (r.media) { r.media.pos = posOf(r.media); r.media.playing = false; } if (r.media?.kind !== 'yt') r.media = null; } else { r.media = null; r.queue = []; } r.party = r.game = null; if (!r.waiting.size) setTimeout(() => { if (!r.people.size && !r.waiting.size && rooms.get(r.code) === r) rooms.delete(r.code); }, 60e3).unref(); }
 }
 
+/* ---------- watching and listening together ---------- */
+const posOf = (m) => (m.playing ? m.pos + (Date.now() - m.at) / 1000 : m.pos);
+function play(r, item, mode) {
+  r.media = { ...item, mode: mode || r.media?.mode || 'watch', playing: true, pos: 0, dur: 0, at: Date.now() };
+  if (r.media.mode === 'watch' && r.screen) { r.screen = null; all(r, { t: 'screen', screen: null }); }
+  pushMedia(r);
+}
+function next(r) { const q = r.queue.shift(); if (q) play(r, q); else { r.media = null; pushMedia(r); } }
+async function titleOf(r, item) {
+  try {
+    const x = await fetch('https://www.youtube.com/oembed?format=json&url=https://youtu.be/' + item.yt, { signal: AbortSignal.timeout(5000) });
+    const title = str((await x.json()).title, 120); if (!title) return;
+    for (const m of [r.media, ...r.queue]) if (m?.id === item.id) m.title = title;
+    pushMedia(r);
+  } catch {}
+}
+

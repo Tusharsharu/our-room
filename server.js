@@ -254,3 +254,37 @@ const DO = {
 };
 setInterval(() => { for (const r of rooms.values()) if (r.game && r.people.size && games.tick(r.game, ids(r))) pushGame(r); }, 100).unref();
 
+/* ---------- connections ---------- */
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1e6 });
+wss.on('connection', (ws, req) => {
+  const p = { id: uid(), ws, mic: true, cam: true, budget: 200 };
+  ws.alive = true; ws.on('pong', () => (ws.alive = true)); ws.on('error', () => {});
+  const hello = setTimeout(() => ws.close(), 10e3);
+  ws.on('message', async (raw) => {
+    if (--p.budget < 0) return;
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'time') return tell(p, { t: 'time', a: m.a, now: Date.now() });
+    if (p.in) { if (Object.hasOwn(DO, m.t)) try { DO[m.t](p.room, p, m); } catch (e) { console.error(m.t, e.message); } return; }
+    if (m.t !== 'hello' || p.room || p.busy || !CODE.test(m.code)) return;
+    p.busy = true; const u = (req.headers.origin || '').replace(/^https?:\/\//, '') === req.headers.host ? await acc.userOf(req).catch(() => undefined) : null;
+    if (ws.readyState !== 1) return; if (!u) { if (u === null) tell(p, { t: 'loggedout' }); return ws.close(); } p.busy = false; p.uid = ws.who = u.id; p.pic = u.pic || null; p.hue = u.hue;
+    clearTimeout(hello);
+    const r = getRoom(m.code); p.name = u.name; p.mic = m.mic !== false; p.cam = m.cam !== false;
+    p.home = same(m.key, keyFor(m.code));
+    // the same browser tab coming back after a dropped connection: its old, dead self is dropped
+    // (the new one goes in first, so the room never looks empty and keeps its game and film)
+    p.sid = str(m.sid, 40); let old = p.sid ? [...r.people.values(), ...r.waiting.values()].filter((x) => x !== p && x.sid === p.sid) : [];
+    const drop = () => { for (const x of old) { leave(x); x.ws.terminate(); } old = []; };
+    if (old.length && r.people.size >= MAX_PEOPLE) drop();
+    if (p.home || r.passes.has(m.pass)) { enter(r, p); return drop(); }
+    if (r.waiting.size >= 10) { tell(p, { t: 'full' }); return ws.close(); }
+    p.room = r; r.waiting.set(p.id, p); tell(p, { t: 'waiting' }); drop();
+    for (const x of r.people.values()) if (x.home) tell(x, { t: 'knock', id: p.id, name: p.name });
+  });
+  ws.on('close', () => { clearTimeout(hello); leave(p); });
+  p.fill = setInterval(() => (p.budget = Math.min(300, p.budget + 100)), 1000); ws.on('close', () => clearInterval(p.fill));
+});
+setInterval(() => { for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); } }, 20e3).unref();
+
+server.listen(PORT, () => console.log(`Our Room is open at http://localhost:${PORT}`));

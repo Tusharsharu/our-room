@@ -227,3 +227,62 @@ const shut = () => $('.pop')?.remove();
 addEventListener('pointerdown', (e) => { if (!e.target.closest('.pop,#b-share,#b-more,#b-looks,#invite,.hint')) shut(); });
 addEventListener('keydown', (e) => { if (e.key === 'Escape') shut(); });
 
+/* ---------- sharing a tab, window or screen ---------- */
+function sharePop() {
+  if (S.screen?.by === S.id) return stopShare();
+  if (!navigator.mediaDevices?.getDisplayMedia) return toast('This browser cannot share a screen. Use Chrome or Edge on a laptop.');
+  const row = (k, ic, t, s) => h('button.opt', { onclick: () => { shut(); startShare(k); } }, icon(ic), h('span', {}, h('b', {}, t), h('small', {}, s)));
+  pop('share', h('h2', {}, 'Share with everyone'), row('browser', 'watch', 'Browser tab', 'With sound, and its player controls right here'), row('window', 'photos', 'One window', 'Just one app'), row('monitor', 'full', 'Full screen', 'Everything on your laptop'),
+    h('button.opt', { onclick: () => { shut(); openPanel('watch'); } }, icon('play'), h('span', {}, h('b', {}, 'A video link or file'), h('small', {}, 'Plays inside the room, everyone gets controls'))));
+}
+async function startShare(surface) {
+  try {
+    capture = window.CaptureController ? new CaptureController() : null;
+    const st = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: surface, frameRate: { ideal: 30 } }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: surface === 'browser' }, systemAudio: 'include', surfaceSwitching: 'include', selfBrowserSurface: 'exclude', ...(capture && { controller: capture }) });
+    try { capture?.setFocusBehavior?.('no-focus-change'); } catch {}
+    stopShare(true); shared = st; const v = st.getVideoTracks()[0], a = st.getAudioTracks()[0];
+    v.contentHint = 'motion'; v.onended = () => stopShare(); mesh.set(SHARE_VIDEO, v); mesh.set(SHARE_AUDIO, a);
+    S.isTab = v.getSettings().displaySurface === 'browser'; S.steer = S.tabLinked = S.allow = false; S.player = null;
+    // the shared tab goes quiet and plays through the room instead, so one slider controls it
+    S.ownSound = !!a?.getSettings().suppressLocalAudioPlayback; v.addEventListener('capturehandlechange', link); send('screen', { on: true }); link();
+    if (!a) toast(S.isTab ? 'No sound is being shared. Tick "Also share tab audio" when you pick the tab.' : 'Windows often share without sound. Pick a browser tab when sound matters.', null, 7000);
+  } catch (e) { if (e.name !== 'NotAllowedError') toast('Could not start sharing: ' + e.message); }
+}
+function stopShare(quiet) { if (!shared) return; shared.getTracks().forEach((t) => { t.onended = null; t.stop(); }); shared = null; S.steer = S.tabLinked = false; S.player = null; mesh.set(SHARE_VIDEO, null); mesh.set(SHARE_AUDIO, null); if (!quiet) send('screen', { on: false }); }
+
+/* control the shared tab without leaving the room: it links itself, nothing to pick */
+async function link() {
+  if (!shared || !tab.ready()) return stageUp();
+  const mark = shared.getVideoTracks()[0]?.getCaptureHandle?.()?.handle?.match(/^room-tab-(\d+)$/);
+  let id = mark && +mark[1]; S.steer = !!id;
+  if (!id) { const l = await tab.list(); id = (l.find((t) => t.audible) || (l.length === 1 && l[0]))?.id; if (!id && l.length) return pickTab(l); }
+  if (!shared || !id) return stageUp();
+  S.tabLinked = !!(await tab.use(id)); await look(); stageUp();
+}
+function pickTab(l) { const p = pop('tabs', h('h2', {}, 'Where is it playing?'), h('p', {}, 'Pick the tab once and its controls appear here.'), l.slice(0, 6).map((t) => h('button.opt', { onclick: async () => { shut(); S.tabLinked = !!(await tab.use(t.id)); await look(); stageUp(); } }, icon(t.audible ? 'music' : 'watch'), h('b', { style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, t.title)))); return p; }
+let asking = false;
+async function look() {
+  if (!shared || !S.tabLinked || asking) return; asking = true; const p = await tab.state(); asking = false; if (!shared) return;
+  gotPlayer(p && { ...p, at: Date.now() }); send('player', { p });
+}
+setInterval(look, 1000);
+const shape = (p) => p && [p.title, p.paused, p.dur > 0, Math.round(p.dur), p.rate, p.next, p.cc, p.ccOn].join('|');
+function gotPlayer(p) { const was = shape(S.player); S.player = p; if (shape(p) !== was && S.screen) { strip(); layout(); } }
+const tabPos = () => { const p = S.player; return p ? Math.min(p.dur || 1e9, p.t + (p.paused ? 0 : ((Date.now() - p.at) / 1000) * p.rate)) : 0; };
+export function setupCard() {
+  const step = (n, ...t) => h('div.step', {}, h('b', {}, String(n)), h('span', {}, ...t));
+  pop('setup', h('h2', {}, 'Turn on tab controls'), h('p', {}, 'Browsers never let a website touch another tab. This small helper adds play, pause, seek and clicks here. Only once, only on the laptop that shares.'),
+    step(1, h('a.go', { href: '/our-room-remote.zip', download: 'our-room-remote.zip' }, 'Download the helper'), ' then double-click it to unzip.'),
+    step(2, 'Open ', h('button.code', { title: 'Copy', onclick: () => navigator.clipboard.writeText('chrome://extensions').then(() => toast('Copied. Paste it in a new tab.')) }, 'chrome://extensions'), ' and turn on Developer mode, top right.'),
+    step(3, 'Press Load unpacked and choose the folder our-room-remote.'), h('p', { style: 'padding-top:10px' }, 'Come back here. The controls appear by themselves.'));
+}
+function steerCmd(cmd) {
+  const p = S.player; if (p) { const t = tabPos(); if (cmd.do === 'toggle') Object.assign(p, { t, at: Date.now(), paused: !p.paused }); if (cmd.do === 'seek') Object.assign(p, { t: cmd.to, at: Date.now() }); if (cmd.do === 'skip') Object.assign(p, { t: Math.max(0, t + cmd.by), at: Date.now() }); if (cmd.do === 'rate') Object.assign(p, { t, at: Date.now(), rate: cmd.to }); if (cmd.do === 'cc') p.ccOn = !p.ccOn; strip(); }
+  if (S.screen?.by === S.id) { tab.run(cmd); setTimeout(look, 350); } else send('remote', { cmd });
+}
+const touch = $('#touch');
+const spot = (e) => { const v = $('#shareVideo'), b = touch.getBoundingClientRect(), [ct, cr, cb, cl] = cut, vw = (v.videoWidth || 16) * (1 - cl - cr), vh = (v.videoHeight || 9) * (1 - ct - cb), k = Math.min(b.width / vw, b.height / vh), x = (e.clientX - b.left - (b.width - vw * k) / 2) / (vw * k), y = (e.clientY - b.top - (b.height - vh * k) / 2) / (vh * k); return x >= 0 && y >= 0 && x <= 1 && y <= 1 ? { x: cl + x * (1 - cl - cr), y: ct + y * (1 - ct - cb) } : null; };
+let tapping = 0, waitTap = null; touch.addEventListener('keydown', () => waitTap?.(), true); touch.addEventListener('click', (e) => { const s = spot(e); clearTimeout(tapping); touch.focus(); if (s && e.detail < 2) { const go = (waitTap = () => { clearTimeout(tapping); waitTap = null; steerCmd({ do: 'click', ...s }); }); tapping = setTimeout(go, 240); } }); touch.addEventListener('dblclick', () => { clearTimeout(tapping); waitTap = null; });
+let wheel = null; touch.addEventListener('wheel', (e) => { const s = spot(e); if (!s || !(tab.ready() || S.screen?.by !== S.id)) return; if (wheel) { wheel.dy += e.deltaY; return; } wheel = { do: 'scroll', ...s, dy: e.deltaY }; setTimeout(() => { steerCmd(wheel); wheel = null; }, 60); }, { passive: true });
+touch.addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey || e.key === 'Tab') return; if (e.key.length === 1 || ['Enter', 'Backspace', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); steerCmd({ do: 'key', key: e.key }); } });
+

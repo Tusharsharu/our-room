@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: our-room
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: ROOM_SECRET
+        generateValue: true
+      - key: APP_NAME
+        value: Our Room
+      - key: DATABASE_URL
+        sync: false
+      - key: MAIL_URL
+        sync: false
+      - key: MAIL_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: SPOTIFY_CLIENT_ID
+        sync: false

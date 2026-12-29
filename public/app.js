@@ -635,3 +635,31 @@ function gesture(m) {
   }, 185);
 }
 
+/* ---------- Spotify, each through their own account ---------- */
+let spSong = null, spFound = [], spAt = 0, spLead = false;
+const spPos = () => (S.spot ? S.spot.pos + (S.spot.playing ? now() - S.spot.at : 0) : 0), spTry = async (f) => { try { return await f(); } catch (e) { toast(sp.say(e), null, 7000); return null; } };
+function spotifyUi() {
+  if (!sp.possible()) return h('details.more', {}, h('summary', {}, 'Connect Spotify'), h('p.muted', {}, 'Spotify needs a free developer key first. It takes five minutes, and the steps are in the README. Until then, share your Spotify browser tab.'));
+  if (!sp.connected()) return h('button.go.soft', { onclick: () => sp.signIn() }, icon('music'), 'Connect Spotify');
+  const s = S.spot, i = h('input', { 'aria-label': 'Search Spotify', placeholder: 'Search Spotify' });
+  return h('div.fields.spot', {}, s && h('div.row', {}, s.img && h('img', { src: s.img, alt: '' }), h('div.grow', {}, h('div.ttl', {}, s.title), h('div.sub', {}, `${s.artist}, from ${s.name}`)), ib('back', 'Previous', () => spDo('prev')), h('button.pp', { 'aria-label': s.playing ? 'Pause' : 'Play', onclick: () => spDo(s.playing ? 'pause' : 'play') }, icon(s.playing ? 'pause' : 'play')), ib('next', 'Next', () => spDo('next'))),
+    h('form.say', { onsubmit: async (e) => { e.preventDefault(); if (!i.value.trim()) return; const v = i.value; spFound = (await spTry(() => sp.search(v))) || []; refresh('music'); } }, i, h('button.go', { 'aria-label': 'Search' }, icon('send'))),
+    spFound.map((x) => h('div.q', {}, x.img ? h('img', { src: x.img, alt: '' }) : null, h('div.grow', {}, x.title, h('small', {}, x.artist)), ib('play', 'Play for everyone', () => { spFound = []; spDo('uri', x); }))),
+    h('div.row', {}, h('small.muted.grow', {}, s ? 'Everyone connected hears this at the same second.' : 'Play anything in your Spotify app and it shows up here.'), h('button.mini', { onclick: () => { sp.signOut(); if (S.spot?.by === S.id) send('spot', {}); refresh('music'); } }, 'Disconnect')));
+}
+async function spDo(what, x) {
+  if (S.spot && S.spot.by !== S.id && what !== 'uri') return send('spotctl', { do: what });
+  await spTry(async () => { if (what === 'uri') await sp.play(x.uri); else if (what === 'play') await sp.play(); else await sp[what](); }); if (what === 'uri') spLead = true; setTimeout(spWatch, 700);
+}
+async function spWatch() {
+  if (!sp.connected() || root.dataset.view !== 'room') return; let c; try { c = await sp.current(); } catch (e) { if (e.message === 'slow') spAt = Date.now() + 60e3; return; }
+  const s = S.spot; spSong = c;
+  if (!s || s.by === S.id || spLead) { if (!c) return s?.by === S.id ? void send('spot', {}) : undefined; if ((c.playing || s) && (!s || spLead || c.uri !== s.uri || c.playing !== s.playing || Math.abs(c.pos - spPos()) > 2500)) { send('spot', { s: c }); spLead = false; } return; }
+  spFollow(c);
+}
+async function spFollow(c) {
+  const s = S.spot; if (!s || s.by === S.id || !sp.connected()) return;
+  try { if (s.playing && (!c || c.uri !== s.uri || !c.playing)) await sp.play(s.uri, spPos()); else if (s.playing && Math.abs(c.pos - spPos()) > 2500) await sp.seek(spPos()); else if (!s.playing && c?.playing) await sp.pause(); } catch (e) { if (Date.now() - (spFollow.said || 0) > 60e3) { spFollow.said = Date.now(); toast(sp.say(e), null, 7000); } }
+}
+setInterval(() => { if (Date.now() > spAt) spWatch(); }, 5000);
+

@@ -17,6 +17,10 @@ services:
         sync: false
       - key: MAIL_KEY
         sync: false
+      - key: TURN_KEY_ID
+        sync: false
+      - key: TURN_KEY_SECRET
+        sync: false
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET

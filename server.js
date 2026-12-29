@@ -25,8 +25,25 @@ const uid = (n = 6) => crypto.randomBytes(n).toString('hex');
 const str = (s, n) => (typeof s === 'string' ? s.trim().slice(0, n) : '');
 const num = (n, a, b) => (Number.isFinite(+n) ? Math.min(b, Math.max(a, +n)) : a);
 
-const ice = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
-if (process.env.TURN_URL) ice.push({ urls: process.env.TURN_URL.split(','), username: process.env.TURN_USER, credential: process.env.TURN_PASS });
+const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+/* A relay for networks that block direct calls. Its login goes only to people already let into a room.
+   TURN_KEY_ID + TURN_KEY_SECRET: Cloudflare, which hands out a login for two days. TURN_URL/USER/PASS: any other relay. */
+const own = process.env.TURN_URL ? [{ urls: process.env.TURN_URL.split(',').map((x) => x.trim()), username: process.env.TURN_USER, credential: process.env.TURN_PASS }] : [];
+const relay = { list: [], at: 0 };
+async function freshRelay() {
+  const id = (process.env.TURN_KEY_ID || '').trim(), key = (process.env.TURN_KEY_SECRET || '').trim();
+  if (!id || !key || Date.now() - relay.at < 12 * 3600e3) return;
+  try {
+    const x = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(id)}/credentials/generate-ice-servers`, { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: '{"ttl":172800}', signal: AbortSignal.timeout(6000) });
+    if (!x.ok) throw new Error('Cloudflare said ' + x.status);
+    // browsers refuse port 53 and wait on it for nothing
+    const l = [(await x.json()).iceServers].flat().filter((s) => s?.username).map((s) => ({ ...s, urls: [s.urls].flat().filter((u) => !/:53(\?|$)/.test(u)) }));
+    if (!l.length) throw new Error('no relay in the answer');
+    if (!relay.at) console.log('Relay is ready'); Object.assign(relay, { list: l, at: Date.now() });
+  } catch (e) { console.warn('Relay:', e.message); if (Date.now() - relay.at > 47 * 3600e3) relay.list = []; }
+}
+setInterval(freshRelay, 5 * 60e3).unref();
+const iceNow = () => [...STUN, ...relay.list, ...own];
 
 /* ---------- web pages ---------- */
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
@@ -62,7 +79,7 @@ const server = http.createServer((req, res) => {
   // erasing a room needs its private key
   if (url.pathname === '/api/erase' && req.method === 'POST') { let b = ''; req.on('data', (d) => { b += d; if (b.length > 500) req.destroy(); }); return req.on('end', () => { let m; try { m = JSON.parse(b); } catch { return json({ error: 'Bad request' }, 400); } if (!CODE.test(m?.code) || !same(m.key, keyFor(m.code))) return json({ error: 'Not your room' }, 403); const r = getRoom(m.code); r.name = ''; r.pin = false; clear(r); all(r, { t: 'room', room: info(r) }); if (!r.people.size) rooms.delete(m.code); json({ ok: true }); }); }
   if (url.pathname === '/healthz') return send(200, 'text/plain', 'ok');
-  if (url.pathname === '/api/config') return json({ ice, name: process.env.APP_NAME || 'Our Room', spotify: process.env.SPOTIFY_CLIENT_ID || null });
+  if (url.pathname === '/api/config') return json({ ice: STUN, relay: iceNow().length > 1, name: process.env.APP_NAME || 'Our Room', spotify: process.env.SPOTIFY_CLIENT_ID || null });
   if (url.pathname === '/our-room-remote.zip') { const z = remoteZip(req); return z ? send(200, 'application/zip', z) : send(400, 'text/plain', 'Bad address'); }
   if (url.pathname === '/api/open') { const c = url.searchParams.get('code') || '', r = CODE.test(c) && rooms.get(c); return json({ open: !!r && [...r.people.values()].some((x) => x.home) }); }
   if (url.pathname === '/api/rooms' && req.method === 'POST') {
@@ -119,7 +136,7 @@ function enter(r, p) {
   if (r.people.size >= MAX_PEOPLE) { tell(p, { t: 'full' }); return p.ws.close(); }
   const pass = p.home ? null : uid(12); if (pass) r.passes.add(pass);
   r.people.set(p.id, p); p.room = r; p.in = true; games.came(r.game, p.id, p.uid);
-  tell(p, { t: 'welcome', id: p.id, home: p.home, pass, people: [...r.people.values()].filter((x) => x !== p).map(card), chat: r.chat, notes: r.notes, photos: r.photos, screen: r.screen, media: r.media, queue: r.queue, spot: r.spot || null, party: r.party, game: games.view(r.game, p.id) || null, room: info(r), now: Date.now() });
+  tell(p, { t: 'welcome', ice: iceNow(), id: p.id, home: p.home, pass, people: [...r.people.values()].filter((x) => x !== p).map(card), chat: r.chat, notes: r.notes, photos: r.photos, screen: r.screen, media: r.media, queue: r.queue, spot: r.spot || null, party: r.party, game: games.view(r.game, p.id) || null, room: info(r), now: Date.now() });
   all(r, { t: 'join', person: card(p) }, p.id); if (r.game) pushGame(r);
   if (p.home) for (const w of r.waiting.values()) tell(p, { t: 'knock', id: w.id, name: w.name });
 }
@@ -290,4 +307,4 @@ wss.on('connection', (ws, req) => {
 });
 setInterval(() => { for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); } }, 20e3).unref();
 
-server.listen(PORT, () => console.log(`Our Room is open at http://localhost:${PORT}`));
+freshRelay().finally(() => server.listen(PORT, () => console.log(`Our Room is open at http://localhost:${PORT}`)));

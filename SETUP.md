@@ -75,18 +75,22 @@ Iske bina bhi username aur password se sab chalta hai.
 3. **Authorized redirect URIs** mein ye do daalo: `https://TUMHARA-NAAM.onrender.com/auth/google/callback` aur `http://localhost:3000/auth/google/callback`.
 4. Render ke **Environment** mein `GOOGLE_CLIENT_ID` aur `GOOGLE_CLIENT_SECRET` daalo. Button khud aa jaayega.
 
-## 6. Agar call connect na ho (mobile data pe ho sakta hai)
+## 6. Agar call connect na ho ("Having trouble reaching…")
 
-Kuch networks do laptops ko seedha judne nahi dete. Tab beech mein ek relay (TURN server) chahiye:
+Kuch networks do laptops ko seedha judne nahi dete. Tab beech mein ek relay (TURN) chahiye. Cloudflare pe har mahine 1,000 GB free hai:
 
-1. https://dashboard.metered.ca/signup pe account banao aur **TURN Server > Add Credential** karo.
-2. Render mein apni service ke **Environment** mein ye daalo aur save karo:
+1. https://dash.cloudflare.com pe free account banao.
+2. **Realtime > TURN Server** kholo aur ek key banao. **ID** aur **secret** dono copy karo, secret sirf ek baar dikhta hai.
+3. Render mein apni service ke **Environment** mein daalo aur save karo:
 
-| Naam | Value |
+| Naam | Kya daalna hai |
 |---|---|
-| `TURN_URL` | dashboard mein dikhne wale `turn:` aur `turns:` address, comma se alag karke |
-| `TURN_USER` | username |
-| `TURN_PASS` | credential (password) |
+| `TURN_KEY_ID` | key ka ID |
+| `TURN_KEY_SECRET` | key ka secret |
+
+Check: `/api/config` kholo, wahan `"relay":true` dikhna chahiye. Relay sirf tab use hota hai jab seedha raasta na bane.
+
+Kisi aur company ka relay ho toh uski jagah `TURN_URL` (address, comma se alag), `TURN_USER` aur `TURN_PASS` daalo.
 
 ## 7. Shared tab ke controls (ek baar ka kaam)
 

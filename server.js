@@ -5,6 +5,9 @@ const zlib = require('zlib');
 const { WebSocketServer } = require('ws');
 const games = require('./games');
 
+// on your own computer, settings can live in .env.local; values already set by the host win
+if (fs.existsSync(path.join(__dirname, '.env.local'))) process.loadEnvFile(path.join(__dirname, '.env.local'));
+
 const PORT = process.env.PORT || 3000, PUB = path.join(__dirname, 'public'), DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const MAX_PEOPLE = 8, CODE = /^[a-z0-9]{10}$/;
 fs.mkdirSync(DATA, { recursive: true });

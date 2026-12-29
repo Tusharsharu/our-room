@@ -57,3 +57,9 @@ async function bringBack() {
   for (const p of c.photos || []) { S.quiet = true; send('photo', { data: p.data, name: p.name }); await new Promise((r) => setTimeout(r, 150)); } setTimeout(() => (S.quiet = false), 1500);
 }
 
+/* ---------- theme ---------- */
+const dark = matchMedia('(prefers-color-scheme: dark)');
+function theme(v) { S.dark = v; root.toggleAttribute('data-dark', !!(S.dark || S.party)); $('#theme').setAttribute('aria-checked', !!S.dark); }
+$('#theme').onclick = () => { if (S.party) return toast('The party has its own colours. Your theme comes back after it.'); theme(!S.dark); mem.set('dark', S.dark); };
+theme(mem.get('dark', dark.matches));
+

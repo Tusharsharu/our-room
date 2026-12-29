@@ -207,3 +207,23 @@ function setCut(c) {
 setInterval(trimBars, 900); $('#shareVideo').addEventListener('resize', () => { looksBack = []; trimBars(); });
 addEventListener('resize', layout);
 
+/* ---------- bottom bar ---------- */
+// Few things up front. The rest is one tap away in More.
+const APPS = [['share', 'Share'], ['watch', 'Watch'], ['games', 'Games'], ['chat', 'Chat']];
+const MORE = [['music', 'Music'], ['party', 'Party'], ['photos', 'Photos'], ['notes', 'Notes'], ['looks', 'Camera looks', 'wow'], ['gestures', 'Gestures', 'hand'], ['style', 'Settings', 'style']];
+function bar() {
+  const b = (k, lab, ic, cls, fn, more) => h('button.it' + cls, { 'aria-label': lab, title: lab, onclick: fn, id: 'b-' + k }, icon(ic), more), pod = (...k) => h('div.pod.gl', {}, ...k), inRoom = root.dataset.view === 'room';
+  const extra = MORE.find(([k]) => k === S.panel), on = (k) => (k === 'share' ? S.screen?.by === S.id : S.panel === k);
+  const first = pod(b('mic', S.mic ? 'Turn microphone off' : 'Turn microphone on', S.mic ? 'mic' : 'micoff', S.mic ? '.ico' : '.ico.off', () => flip('mic')), b('cam', S.cam ? 'Turn camera off' : 'Turn camera on', S.cam ? 'cam' : 'camoff', S.cam ? '.ico' : '.ico.off', () => flip('cam')), !inRoom && b('looks', 'Camera looks', 'wow', '.ico', looksPop));
+  $('#bar').replaceChildren(...(root.dataset.view === 'home' ? [] : inRoom ? [first,
+    pod(APPS.map(([k, n]) => b(k, n, k, on(k) ? '.on' : '', () => (k === 'share' ? sharePop() : k === 'games' && S.game && !S.game.lobby && play.big(S.game.type) ? play.toggle() : openPanel(S.panel === k ? null : k)), [h('span.lb', {}, n), k === 'chat' && S.unread ? h('span.n', {}, S.unread) : null])),
+      b('more', extra ? extra[1] : 'More', extra ? extra[2] || extra[0] : 'more', extra ? '.on' : '', morePop, h('span.lb', {}, extra ? extra[1] : 'More'))),
+    pod(b('end', 'Leave', 'end', '.end', leave, h('span', {}, 'Leave')))] : [first]));
+}
+const morePop = () => pop('more', h('div.grid', {}, MORE.map(([k, n, ic]) => h('button.app', { id: 'm-' + k, onclick: () => { shut(); openPanel(S.panel === k ? null : k); } }, icon(ic || k), h('span', {}, n)))), h('div.faces', {}, [['heart', 'Love', '#f0607a'], ['star', 'Star', '#e2a92f'], ['party', 'Celebrate', '#38a4d8'], ['wow', 'Wow', '#8b7bff']].map(([k, n, c]) => h('button', { 'aria-label': n, title: n, style: 'color:' + c, onclick: () => send('react', { kind: k }) }, icon(k)))));
+const looksPop = () => pop('looks', h('div.scrolly', {}, looksUi(true)));
+function pop(cls, ...kids) { const old = $('.pop'); if (old) { const same = old.dataset.k === cls; old.remove(); if (same) return null; } const p = h('section.pop.gl' + (cls === 'invite' ? '.right' : ''), { role: 'dialog' }, ...kids); p.dataset.k = cls; $('#pops').append(p); return p; }
+const shut = () => $('.pop')?.remove();
+addEventListener('pointerdown', (e) => { if (!e.target.closest('.pop,#b-share,#b-more,#b-looks,#invite,.hint')) shut(); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape') shut(); });
+

@@ -84,3 +84,52 @@ const server = http.createServer((req, res) => {
 });
 setInterval(() => made.clear(), 3600e3).unref();
 
+/* ---------- rooms ---------- */
+const rooms = new Map();
+function getRoom(code) {
+  let r = rooms.get(code);
+  if (!r) {
+    let saved = {};
+    try { saved = JSON.parse(fs.readFileSync(path.join(DATA, code + '.json'), 'utf8')); } catch {}
+    r = { code, people: new Map(), waiting: new Map(), passes: new Set(), chat: saved.chat || [], notes: saved.notes || '', photos: saved.photos || [], name: saved.name || '', pin: !!saved.pin, last: saved.last || null, cleared: saved.cleared || 0, screen: null, media: null, queue: [], party: null, game: null };
+    if (r.pin) { r.queue = saved.queue || []; if (saved.media) r.media = { ...saved.media, playing: false, at: Date.now() }; }
+    rooms.set(code, r);
+  }
+  return r;
+}
+function save(r) {
+  clearTimeout(r.saving);
+  r.saving = setTimeout(() => fs.writeFile(path.join(DATA, r.code + '.json'), JSON.stringify({ chat: r.chat, notes: r.notes, photos: r.photos, name: r.name, pin: r.pin, last: r.last, cleared: r.cleared, ...(r.pin && { queue: r.queue.filter((q) => q.kind === 'yt'), media: r.media?.kind === 'yt' ? { ...r.media, pos: posOf(r.media), playing: false } : r.kept || null }) }), () => {}), 800);
+}
+const info = (r) => ({ name: r.name, pin: r.pin, last: r.last && { type: r.last.type, at: r.last.at }, cleared: r.cleared });
+// the game on the table is remembered, so a pinned room can carry on with it another day
+function note(r) { if (!games.keeps(r.game)) { if (r.game && !r.game.lobby && r.last?.type === r.game.type && r.game.state) r.last = null; return; } r.last = { type: r.game.type, state: JSON.parse(JSON.stringify(r.game.state)), names: r.game.seats.map((i, k) => r.people.get(i)?.name || (r.last?.type === r.game.type && r.last.names[k]) || null), at: Date.now() }; }
+function clear(r) { r.chat = []; r.notes = ''; r.photos = []; r.last = null; r.queue = []; r.media = null; r.game = null; r.cleared = Date.now(); all(r, { t: 'cleared', at: r.cleared }); pushMedia(r); pushGame(r); save(r); }
+const tell = (p, o) => p.ws.readyState === 1 && p.ws.send(JSON.stringify(o));
+const all = (r, o, not) => { for (const p of r.people.values()) if (p.id !== not) tell(p, o); };
+const card = (p) => ({ id: p.id, name: p.name, home: p.home, mic: p.mic, cam: p.cam, pic: p.pic, hue: p.hue });
+const ids = (r) => [...r.people.keys()];
+const pushGame = (r) => { for (const p of r.people.values()) tell(p, { t: 'game', game: games.view(r.game, p.id) || null }); };
+const pushMedia = (r) => all(r, { t: 'media', media: r.media, queue: r.queue, now: Date.now() });
+
+function enter(r, p) {
+  if (r.people.size >= MAX_PEOPLE) { tell(p, { t: 'full' }); return p.ws.close(); }
+  const pass = p.home ? null : uid(12); if (pass) r.passes.add(pass);
+  r.people.set(p.id, p); p.room = r; p.in = true; games.came(r.game, p.id, p.uid);
+  tell(p, { t: 'welcome', id: p.id, home: p.home, pass, people: [...r.people.values()].filter((x) => x !== p).map(card), chat: r.chat, notes: r.notes, photos: r.photos, screen: r.screen, media: r.media, queue: r.queue, spot: r.spot || null, party: r.party, game: games.view(r.game, p.id) || null, room: info(r), now: Date.now() });
+  all(r, { t: 'join', person: card(p) }, p.id); if (r.game) pushGame(r);
+  if (p.home) for (const w of r.waiting.values()) tell(p, { t: 'knock', id: w.id, name: w.name });
+}
+function leave(p) {
+  const r = p.room; if (!r) return; if (r.people.has(p.id)) note(r);
+  if (r.waiting.delete(p.id)) all(r, { t: 'unknock', id: p.id });
+  if (!r.people.delete(p.id)) return;
+  all(r, { t: 'leave', id: p.id });
+  if (r.screen?.by === p.id) { r.screen = null; all(r, { t: 'screen', screen: null }); }
+  r.queue = r.queue.filter((q) => q.kind === 'yt' || q.by !== p.id);
+  if (r.media?.kind === 'file' && r.media.by === p.id) next(r); else pushMedia(r);
+  if (r.spot?.by === p.id) { r.spot = null; all(r, { t: 'spot', spot: null }); }
+  if (r.game) { r.game = games.left(r.game, p.id, ids(r), p.uid, [...r.people.values()].filter((x) => x.uid === p.uid).at(-1)?.id); pushGame(r); }
+  if (!r.people.size) { save(r); if (r.pin) { r.queue = r.queue.filter((q) => q.kind === 'yt'); if (r.media) { r.media.pos = posOf(r.media); r.media.playing = false; } if (r.media?.kind !== 'yt') r.media = null; } else { r.media = null; r.queue = []; } r.party = r.game = null; if (!r.waiting.size) setTimeout(() => { if (!r.people.size && !r.waiting.size && rooms.get(r.code) === r) rooms.delete(r.code); }, 60e3).unref(); }
+}
+

@@ -602,3 +602,36 @@ function ask() {
   if (!m) { $('#modals').append((m = h('div.modal.ask', {}, body))); if (g.by !== S.id) fx.chime(); } else { body.style.animation = 'none'; m.replaceChildren(body); }
 }
 
+/* ---------- gestures ---------- */
+let reader = null; const faces = new Map();
+const MOVES = { slap: ['Slap', 'Swipe an open hand across the camera'], kiss: ['Kisses', 'Pout for half a second'], heart: ['Hearts', 'Make a heart with both hands'], thumb: ['Stars', 'Hold a thumbs up'], peace: ['Confetti', 'Hold two fingers up'] };
+async function runReader() {
+  const want = S.ui.gest && root.dataset.view === 'room' && S.cam; if (!want) return reader?.stop();
+  reader ??= new Reader($('.tile.me video'), (kind, x) => send('gesture', { kind, dir: x?.dir, to: aim() }), (f) => { faces.set('me', f); if (Date.now() - (runReader.at || 0) > 700) { runReader.at = Date.now(); mesh?.say({ k: 'face', f }); } }); reader.video = $('.tile.me video');
+  try { await reader.start(); } catch (e) { console.warn('gestures', e); reader.stop(); S.ui.gest = false; toast('Gestures could not start on this laptop.'); refresh('gestures'); }
+}
+const aim = () => (S.people.has(S.ui.aim) ? S.ui.aim : [...S.people.keys()][0] || S.id);
+function gestureUi() {
+  const o = [...S.people.values()];
+  return [sw('Read my gestures', S.ui.gest, (v) => { S.ui.gest = v; saveUi(); if (v) toast(S.cam ? 'Getting ready. The first time takes a few seconds.' : 'Turn your camera on for this.'); runReader(); }, 'Your camera picture is read on this laptop only.'), sw('Show gestures on my screen', S.ui.see, (v) => { S.ui.see = v; saveUi(); }),
+    o.length > 1 && choice('Slap goes to', o.map((p) => [p.id, p.name]), aim(), (k) => { S.ui.aim = k; saveUi(); }), h('h3', {}, 'What you can do'),
+    h('div.moves', {}, Object.entries(MOVES).map(([k, [n, how]]) => h('button', { onclick: () => send('gesture', { kind: k, dir: 1, to: aim() }) }, h('b', {}, n), h('small', {}, how)))), h('p.muted', {}, 'Tap one to send it without the camera.')];
+}
+const HAND = '<svg viewBox="0 0 120 130"><defs><linearGradient id="hs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f7cfae"/><stop offset=".55" stop-color="#e0a27a"/><stop offset="1" stop-color="#b87450"/></linearGradient></defs><path d="M39 126c-9-10-21-27-29-41-5-9 5-16 13-8l13 13V26c0-11 14-11 15 0l2 30 2-44c1-11 15-11 15 0l1 44 5-39c1-10 15-9 14 2l-3 41 7-27c3-10 15-7 13 3-5 27-7 45-13 62-4 12-11 21-17 28z" fill="url(#hs)"/><path d="M42 88c8-6 24-8 38-2M44 100c12-2 22 1 30 8M40 28c3-2 6-2 9 0M57 15c3-2 7-2 10 0M77 19c3-2 6-2 9 0M96 34c3-1 5-1 7 1" fill="none" stroke="#a5623f" stroke-opacity=".55" stroke-width="1.6" stroke-linecap="round"/></svg>';
+function gesture(m) {
+  if (!S.ui.see) return;
+  const key = (id) => (id === S.id ? 'me' : id), from = tiles.get(key(m.id))?.el, to = tiles.get(key(m.to || m.id))?.el;
+  const spotOf = (el, id) => { const b = el.getBoundingClientRect(), f = faces.get(key(id)); return { b, x: f ? (id === S.id ? 1 - f.x : f.x) : .5, y: f ? f.y : .36, s: f ? f.s : .2 }; };
+  if (!from) return; const a = spotOf(from, m.id), ax = a.b.left + a.b.width * a.x, ay = a.b.top + a.b.height * a.y;
+  if (m.kind === 'kiss') return fx.kisses(ax, ay + a.b.height * .08);
+  if (m.kind === 'heart') { fx.react('heart', ax, ay); return void setTimeout(() => fx.react('heart', ax, ay), 250); }
+  if (m.kind === 'thumb') return fx.react('star', ax, ay); if (m.kind === 'peace') { fx.cannons('dance'); return fx.pop(); }
+  if (!to) return; const t = spotOf(to, m.to), size = Math.max(70, t.b.width * Math.min(.5, t.s * 1.7)), d = m.id === S.id ? m.dir : -m.dir, hand = h('div.hand', { style: `width:${size}px;left:${t.x * 100}%;top:${t.y * 100}%` }); hand.innerHTML = HAND; to.append(hand);
+  hand.animate([{ transform: `translate(-50%,-50%) translateX(${-d * t.b.width * .9}px) rotate(${-d * 40}deg) scaleX(${d})`, opacity: 1 }, { transform: `translate(-50%,-50%) translateX(0) rotate(${d * 6}deg) scaleX(${d * .8}) scaleY(1.06)`, opacity: 1, offset: .36, easing: 'ease-out' }, { transform: `translate(-50%,-50%) translateX(${d * t.b.width * .7}px) rotate(${d * 50}deg) scaleX(${d})`, opacity: 0 }], { duration: 520, easing: 'cubic-bezier(.5,0,.9,.6)' }).onfinish = () => hand.remove();
+  setTimeout(() => {
+    fx.smackHand(); fx.burst(t.b.left + t.b.width * t.x, t.b.top + t.b.height * t.y, ['star', 'spark'], ['#ffd76a', '#ffffff', '#ff9d6b'], 16, 260);
+    const mark = h('div.print', { style: `width:${size * .72}px;left:${(t.x - d * .02) * 100}%;top:${(t.y + .04) * 100}%;--r:${d * 14}deg;--f:${d}` }); mark.innerHTML = HAND; to.append(mark); setTimeout(() => mark.remove(), 3200);
+    if (!still.matches) for (const v of to.querySelectorAll('video,.ava')) { const me = v.closest('.me') && v.tagName === 'VIDEO', base = me ? 'scaleX(-1) ' : ''; v.animate([0, 1, -.6, .35, -.15, 0].map((k) => ({ transform: `${base}translateX(${k * d * (me ? -1 : 1) * 9}%) rotate(${k * d * 7}deg) scale(1.08)` })), { duration: 560, easing: 'ease-out' }); }
+  }, 185);
+}
+

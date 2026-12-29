@@ -431,3 +431,33 @@ setInterval(() => { const r = document.querySelector(S.media?.mode === 'music' ?
 
 setInterval(() => { const r = $('#strip .tabseek'); if (r && !r.busy && S.player?.dur) { r.value = tabPos(); paint(r); r.now1.textContent = tm(tabPos()); } }, 250);
 
+/* ---------- your own look: camera, background, colours ---------- */
+const sw = (label, on, fn, note) => h('div.row', {}, h('span.grow', {}, label, note && h('small.muted', { style: 'display:block' }, note)), h('button.sw.mini', { role: 'switch', 'aria-label': label, 'aria-checked': String(!!on), onclick: (e) => { const v = e.currentTarget.getAttribute('aria-checked') !== 'true'; e.currentTarget.setAttribute('aria-checked', v); fn(v); } }, h('span.kn')));
+const press = (e) => { const me = e.currentTarget; me.parentNode.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b === me)); };
+const choice = (label, opts, val, fn) => h('div.choice', { role: 'group', 'aria-label': label }, h('span', {}, label), h('div', {}, opts.map(([k, n]) => h('button', { 'aria-pressed': String(k === val), onclick: (e) => { press(e); fn(k); } }, n))));
+const swatches = (items, val, fn) => h('div.swatches', {}, items.map(([k, n, css]) => h('button', { 'aria-pressed': String(k === val), 'aria-label': n, onclick: (e) => { press(e); fn(k); } }, h('i', { style: css }), h('span', {}, n))));
+const chooseImage = (max, fn) => { const f = h('input', { type: 'file', accept: 'image/*', onchange: async () => { try { const b = await createImageBitmap(f.files[0]), k = Math.min(1, max / Math.max(b.width, b.height)), c = h('canvas', { width: Math.round(b.width * k), height: Math.round(b.height * k) }); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); fn(c.toDataURL('image/jpeg', .86)); } catch { toast('Could not open that picture.'); } } }); f.click(); };
+function setLook(o) { Object.assign(S.ui.look, o); saveUi(); camera.set(o); if ('own' in o) box('readwrite', (s) => s.put(o.own, 'own-scene')); if (!S.cam) toast('Turn your camera on to see this.'); }
+function looksUi(small) {
+  const l = S.ui.look, face = 'linear-gradient(160deg,#e9c9a8,#a8674a 55%,#33424f 56%,#7f99a6)', css = { fresh: 'saturate(1.25) contrast(1.06)', warm: 'sepia(.35) saturate(1.3)', cool: 'hue-rotate(14deg) saturate(.9) brightness(1.05)', film: 'saturate(.75) contrast(1.1) sepia(.15) brightness(1.06)', rose: 'sepia(.15) hue-rotate(-24deg) saturate(1.25)', drama: 'contrast(1.4) saturate(.75)', mono: 'grayscale(1)', noir: 'grayscale(1) contrast(1.6)', candy: 'saturate(1.7)' };
+  return [h('div.fields', {}, h('label.vol', {}, 'Auto refine', range(l.refine * 100, 100, 'Auto refine', (x) => setLook({ refine: x / 100 }))), h('small.muted', {}, 'Evens out the light and softens skin a little. Zero turns it off.')),
+    h('h3', {}, 'Filter'), swatches(Object.entries(FILTERS).map(([k, [n]]) => [k, n, `background:${face};filter:${css[k] || 'none'}`]), l.filter, (k) => setLook({ filter: k })),
+    h('h3', {}, 'Background'), swatches(Object.entries(SCENES).map(([k, n]) => [k, n, k === 'none' ? `background:${face}` : k === 'soft' ? `background:url(/img/bg-hills.jpg) center/cover;filter:blur(1.5px)` : k === 'blur' ? `background:url(/img/bg-hills.jpg) center/cover;filter:blur(5px)` : `background:url(${sceneUrl(k)}) center/cover`]).concat(l.own ? [['own', 'Yours', `background:url(${l.own}) center/cover`]] : []), l.scene, (k) => setLook({ scene: k })),
+    h('button.go.soft', { onclick: () => chooseImage(1280, (d) => { setLook({ own: d, scene: 'own' }); if (small) { shut(); looksPop(); } else refresh('looks'); }) }, icon('photos'), 'Use my own picture')];
+}
+const WALLS = [['calm', 'Calm', 'background:linear-gradient(150deg,#22304a,#101725 60%,#2a2230)'], ['silk', 'Silk', 'background:url(/img/wd.jpg) center/cover'], ['graphite', 'Graphite', 'background:#17191d'], ['ocean', 'Ocean', 'background:linear-gradient(160deg,#0c2a3a,#081620)'], ['forest', 'Forest', 'background:linear-gradient(160deg,#16352b,#0b1a17)'], ['plum', 'Plum', 'background:linear-gradient(160deg,#36203c,#170f1f)'], ['sand', 'Sand', 'background:linear-gradient(160deg,#e9dccb,#cdb79d)'], ['hills', 'Hills', 'background:url(/img/bg-hills.jpg) center/cover']];
+function dressRoom() {
+  const u = S.ui; root.dataset.bg = u.bg; root.style.setProperty('--dim', u.dim / 100);
+  if (u.accent) { root.style.setProperty('--ac', u.accent); root.style.setProperty('--on', '#0c1526'); } else { root.style.removeProperty('--ac'); root.style.removeProperty('--on'); }
+  $('.wall.mine').style.backgroundImage = u.bg === 'own' && u.own ? `url(${u.own})` : '';
+}
+function styleUi() {
+  const u = S.ui, set = (o) => { Object.assign(u, o); saveUi(); dressRoom(); layout(); };
+  return [h('h3', {}, 'Room background'), swatches(WALLS.concat(u.own ? [['own', 'Yours', `background:url(${u.own}) center/cover`]] : []), u.bg, (k) => set({ bg: k })),
+    h('button.go.soft', { onclick: () => chooseImage(1920, (d) => { set({ own: d, bg: 'own' }); box('readwrite', (s) => s.put(d, wallKey)); refresh('style'); }) }, icon('photos'), 'Use my own picture'),
+    h('label.vol', {}, 'Dim it', range(u.dim, 85, 'Dim the background', (x) => set({ dim: x }))),
+    h('h3', {}, 'Colour'), swatches([['', 'Default', 'background:#8fbcff'], ['#ffb59b', 'Peach', 'background:#ffb59b'], ['#f3a6c4', 'Pink', 'background:#f3a6c4'], ['#c5b3ff', 'Lilac', 'background:#c5b3ff'], ['#8fe0c0', 'Mint', 'background:#8fe0c0'], ['#f2d17c', 'Gold', 'background:#f2d17c']], u.accent, (k) => set({ accent: k })),
+    h('h3', {}, 'While watching or playing'), choice('Faces', [['beside', 'Beside'], ['over', 'On top'], ['hide', 'Hidden']], u.faces, (k) => set({ faces: k })), choice('Face size', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], u.size, (k) => set({ size: k })),
+    sw('Hide buttons when I stop moving', u.hide, (v) => set({ hide: v })), sw('Cut off black bars', u.trim, (v) => { set({ trim: v }); trimBars(); }), h('p.muted', {}, 'These are only for you. Others keep their own look.')];
+}
+

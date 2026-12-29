@@ -4,7 +4,7 @@ A private online room for the people you are close to. Talk on video, watch a fi
 
 Every room has one link that never changes, so you come back to the same place every day.
 
-**Live:** https://our-room-hmk0.onrender.com
+**Live:** https://our-room-ykp9.onrender.com
 
 ![Home page with your rooms](docs/screenshots/home.jpg)
 

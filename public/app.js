@@ -63,3 +63,57 @@ function theme(v) { S.dark = v; root.toggleAttribute('data-dark', !!(S.dark || S
 $('#theme').onclick = () => { if (S.party) return toast('The party has its own colours. Your theme comes back after it.'); theme(!S.dark); mem.set('dark', S.dark); };
 theme(mem.get('dark', dark.matches));
 
+/* ---------- people ---------- */
+function tile(id, name) {
+  let t = tiles.get(id); if (t) return t;
+  const v = h('video', { autoplay: true, playsInline: true, muted: id === 'me' });
+  t = { id, v, el: h('section.tile' + (id === 'me' ? '.me' : ''), { 'aria-label': name }, v, h('div.ava', {}, initials(name)), h('div.tag'), id !== 'me' && S.home && !S.people.get(id)?.home ? h('button.ic.kick', { 'aria-label': 'Remove ' + name, title: 'Remove', onclick: () => send('remove', { id }) }, icon('x')) : null) };
+  tiles.set(id, t); $('#area').append(t.el); return t;
+}
+function dress() {
+  for (const t of tiles.values()) {
+    const p = t.id === 'me' ? { name: S.name || 'You', mic: S.mic, cam: S.cam, pic: S.pic, hue: S.hue } : S.people.get(t.id); if (!p) continue;
+    t.el.classList.toggle('nocam', !p.cam); $('.ava', t.el).textContent = p.pic ? '' : initials(p.name); $('.ava', t.el).classList.toggle('pic', !!p.pic); $('.ava', t.el).style.backgroundImage = p.pic ? `url(${p.pic})` : ''; if (p.hue != null) $('.ava', t.el).style.setProperty('--h', p.hue);
+    $('.tag', t.el).replaceChildren(...[p.mic ? null : icon('micoff'), t.id === 'me' ? 'You' : p.name].filter(Boolean));
+    const who = S.party?.who?.toLowerCase(); t.el.classList.toggle('star', !!who && (p.name || '').toLowerCase() === who);
+  }
+}
+const camera = new Camera((t) => { for (const x of mine.getVideoTracks()) if (x !== t) mine.removeTrack(x); if (!mine.getVideoTracks().includes(t)) mine.addTrack(t); t.contentHint = 'motion'; mesh?.set(CAM, t); const v = tiles.get('me')?.v; if (v) { v.srcObject = mine; v.play().catch(() => {}); } });
+camera.onError = (m) => toast(m);
+async function getMedia(kind, on) {
+  const lane = kind === 'audio' ? MIC : CAM, old = mine.getTracks().find((t) => t.kind === kind);
+  if (!on) { if (kind === 'audio' && old) old.enabled = false; else if (kind === 'video') { camera.detach(); if (old) { old.stop(); mine.removeTrack(old); } mesh?.set(lane, null); } return true; }
+  if (kind === 'audio' && old) { old.enabled = true; return true; }
+  try {
+    const st = await navigator.mediaDevices.getUserMedia(kind === 'audio' ? { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } } : { video: { width: { ideal: 1280 }, height: { ideal: 720 }, aspectRatio: { ideal: 16 / 9 }, frameRate: { ideal: 30 } } });
+    const t = st.getTracks()[0]; if (kind === 'video') await camera.attach(t); else { mine.addTrack(t); mesh?.set(lane, t); }
+    t.onended = () => { mine.getTracks().filter((x) => x.kind === kind).forEach((x) => mine.removeTrack(x)); mesh?.set(lane, null); S[kind === 'audio' ? 'mic' : 'cam'] = false; sync(); };
+    return true;
+  } catch (e) {
+    toast(e.name === 'NotAllowedError' ? `Allow your ${kind === 'audio' ? 'microphone' : 'camera'} from the lock icon in the address bar.` : `No ${kind === 'audio' ? 'microphone' : 'camera'} found. You can still join.`, null, 7000); return false;
+  }
+}
+async function flip(k) { const want = !S[k]; S[k] = want; bar(); if (!(await getMedia(k === 'mic' ? 'audio' : 'video', want)) && want) S[k] = false; sync(); runReader(); }
+function sync() { tile('me', S.name || 'You').v.srcObject = mine; send('state', { mic: S.mic, cam: S.cam }); dress(); bar(); }
+
+/* who is talking: lights up their tile, and lowers the film or song a little */
+const ears = new Map(); let talkedAt = 0;
+function listen(id, stream) {
+  if (ears.has(id) || !stream.getAudioTracks().length) return;
+  const a = fx.audio(), n = a.createAnalyser(); n.fftSize = 512; a.createMediaStreamSource(stream).connect(n); ears.set(id, { n, b: new Uint8Array(n.fftSize), hot: 0 });
+}
+const level = (e) => { e.n.getByteTimeDomainData(e.b); let s = 0; for (const x of e.b) s += (x - 128) ** 2; return Math.sqrt(s / e.b.length) / 128; };
+setInterval(() => {
+  const t = Date.now();
+  for (const [id, e] of ears) { const muted = id === 'me' ? !S.mic : !S.people.get(id)?.mic; if (!muted && level(e) > .045) { e.hot = t; talkedAt = t; } tiles.get(id)?.el.classList.toggle('talk', t - e.hot < 450); }
+  loudness();
+}, 120);
+let vol = .5;
+function loudness() {
+  const goal = S.vol * (S.duck && Date.now() - talkedAt < 900 ? .35 : 1); vol += (goal - vol) * .25;
+  $('#shareVideo').volume = Math.min(1, vol); const f = $('#fileBox video'); if (f) f.volume = Math.min(1, vol);
+  if (yt?.setVolume) { const v = Math.round(vol * 100); if (v !== yt.was) { yt.was = v; yt.setVolume(v); } }
+  for (const t of tiles.values()) if (t.id !== 'me') t.v.volume = S.voice;
+  fx.setVolume(S.vol);
+}
+

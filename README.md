@@ -121,7 +121,7 @@ The server introduces people to each other and keeps shared state such as the qu
 
 ## Run it on your computer
 
-You need [Node.js](https://nodejs.org) 20 or newer.
+You need [Node.js](https://nodejs.org) 20.12 or newer.
 
 ```bash
 git clone https://github.com/Tusharsharu/our-room.git

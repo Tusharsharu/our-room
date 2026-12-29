@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Our Room tab controls",
+  "version": "2.0",
+  "minimum_chrome_version": "111",
+  "description": "Play, pause, seek and click in the tab you are sharing, from inside your room.",
+  "permissions": ["tabs", "scripting", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Our Room tab controls" }
+}

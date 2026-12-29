@@ -373,3 +373,12 @@ function strip() {
 /* the player belongs to the picture: it comes with your pointer and goes when the pointer leaves */
 let stripOff = 0; const showStrip = (on, ms = 2400) => { clearTimeout(stripOff); root.toggleAttribute('data-strip', on); if (on) stripOff = setTimeout(() => ($('#strip:hover') || S.vols || $('#strip').contains(document.activeElement) && document.activeElement.type === 'range' && document.activeElement.matches(':active') ? showStrip(true) : showStrip(false)), ms); else if (S.vols) { S.vols = false; strip(); } };
 for (const k of ['#stage', '#strip']) { $(k).addEventListener('pointermove', () => showStrip(true), { passive: true }); $(k).addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch' && !e.relatedTarget?.closest?.('#stage,#strip')) showStrip(false); }); } $('#strip').addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible')) showStrip(true, 6000); });
+/* ---------- the whole screen, with no browser around it ---------- */
+function goFull(on = !document.fullscreenElement) { if (!on) return document.fullscreenElement && document.exitFullscreen(); root.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => toast('This browser did not allow full screen.')); }
+document.addEventListener('fullscreenchange', () => { const on = !!document.fullscreenElement; root.toggleAttribute('data-full', on); $('#full').setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen'); $('#whole').setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen'); layout(); if (on && !mem.get('fulltip')) { mem.set('fulltip', 1); toast('Double tap again, or press Esc, to come back.'); } });
+$('#area').addEventListener('dblclick', (e) => { if (!e.target.closest('button,input,textarea,a,#panel,#strip,#gameBox')) goFull(); });
+{ let last = null, at = 0; addEventListener('keydown', (e) => { const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'range'; if (typing || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return; if (e.key === 'f' && e.target !== touch) return goFull(); if (!e.key.startsWith('Arrow') || root.hasAttribute('data-gaming') || e.target.type === 'range' || e.target === touch) return void (last = null); if (last === e.key && Date.now() - at < 380) { last = null; goFull(); } else { last = e.key; at = Date.now(); } }); }
+$('#meBtn').onclick = () => profile();
+$('#whole').onclick = () => goFull();
+$('#full').onclick = () => goFull();
+

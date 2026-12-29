@@ -202,3 +202,11 @@ input[type=range]::-moz-range-track{height:5px;border-radius:3px;background:var(
 .tile.pip{transition:opacity .35s,transform .45s var(--spring),visibility .35s,translate .3s}[data-strip][data-theatre] .tile.pip{translate:0 -62px}
 [data-theatre]:not([data-strip]) .round{opacity:0}[data-strip] #stage .round{opacity:1}[data-idle] #stage{cursor:none}
 #stage.live #ytBox iframe{pointer-events:none}
+/* ---------- your rooms ---------- */
+#gear{display:none}[data-view=home] #gear{display:grid}
+[data-rooms][data-view=home] #door{width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 170px);top:calc(50% - 8px);padding:26px;text-align:left}[data-rooms][data-view=home] #door h1{font-size:28px;margin-bottom:4px}
+[data-rooms][data-view=home] #doorRooms{order:2;overflow-y:auto;gap:2px;margin:0 -10px;min-height:66px}[data-rooms][data-view=home] #doorForm{order:3;flex-direction:row;flex-wrap:wrap;padding-top:16px;border-top:1px solid var(--ln)}[data-rooms][data-view=home] #doorForm input{flex:1 1 150px;width:auto}[data-rooms][data-view=home] #doorForm .go{padding:0 20px}
+.rm{display:flex;align-items:center;gap:4px;padding:4px 8px 4px 4px;border-radius:16px;transition:background .2s}.rm:hover,.rm:focus-within{background:var(--fl)}form.rm{gap:8px}.rm .open{flex:1;display:flex;align-items:center;gap:14px;text-align:left;padding:8px}.rm b{display:block;font-weight:600;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rm small{color:var(--t2);font-size:13px}
+span.face{width:42px;height:42px;border-radius:13px;flex:none;display:grid;place-items:center;font-size:14px;font-weight:600;color:#fff;background:linear-gradient(145deg,hsl(var(--h) 42% 52%),hsl(calc(var(--h) + 30) 46% 36%))}
+.rm .ic{color:var(--t2)}.rm .pinned{color:var(--ac)}.rm .pinned .i{fill:currentColor}.dangerous{color:#c2352e}[data-dark] .dangerous,[data-theatre] .dangerous{color:#ff9d95}
+#panelBody h3{font-size:15px;font-weight:600}#panelBody .say .go,.sets .say .go{width:auto;padding:0 20px;border-radius:23px}.msgs~.say .go{width:46px!important;padding:0!important}

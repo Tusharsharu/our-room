@@ -382,3 +382,52 @@ $('#meBtn').onclick = () => profile();
 $('#whole').onclick = () => goFull();
 $('#full').onclick = () => goFull();
 
+/* ---------- side panel ---------- */
+export function openPanel(k) {
+  if (S.panel === 'games' && k !== 'games') renderGame.stop?.();
+  S.panel = k; if (k === 'chat') S.unread = 0; shut(); bar(); if (k) panel(); layout(); if (k === 'music') requestAnimationFrame(layout);
+}
+$('#panelClose').onclick = () => openPanel(null);
+const ytId = (s) => s.match(/(?:youtu\.be\/|[?&]v=|\/(?:shorts|embed|live)\/)([\w-]{11})/)?.[1] || (/^[\w-]{11}$/.test(s.trim()) ? s.trim() : null);
+function addForm(mode) {
+  const i = h('input', { type: 'url', placeholder: 'Paste a YouTube link', 'aria-label': 'YouTube link' });
+  const f = h('input', { type: 'file', accept: mode === 'music' ? 'audio/*,video/*' : 'video/*,audio/*', multiple: true, hidden: true, onchange: () => { for (const x of f.files) { const ref = crypto.randomUUID(); files.set(ref, x); send('add', { kind: 'file', ref, title: x.name.replace(/\.\w+$/, ''), mode, audio: x.type.startsWith('audio') }); } f.value = ''; } });
+  return h('form.fields', { onsubmit: (e) => { e.preventDefault(); const id = ytId(i.value); if (!id) return toast('That does not look like a YouTube link.'); send('add', { kind: 'yt', yt: id, mode }); i.value = ''; } }, h('div.say', {}, i, h('button.go', { 'aria-label': 'Add' }, icon('plus'))), h('button.go.soft', { type: 'button', onclick: () => f.click() }, icon(mode === 'music' ? 'music' : 'watch'), 'Play a file from this laptop'), f);
+}
+const shareFirst = (what) => S.screen?.by === S.id ? null : h('div.first', {}, h('button.go', { onclick: () => startShare('browser') }, icon('share'), `Share the tab with your ${what}`), h('p.muted', {}, 'Any site, no link needed. Play, pause and seek show up right here.'), h('div.or', {}, 'or play it inside the room'));
+const queueList = () => S.queue.length ? h('div', {}, h('b', {}, 'Up next'), S.queue.map((q) => h('div.q', {}, q.kind === 'yt' ? h('img', { src: `https://i.ytimg.com/vi/${q.yt}/mqdefault.jpg`, alt: '', onerror: (e) => (e.target.style.visibility = 'hidden') }) : h('span.ph0', {}, icon(q.audio ? 'music' : 'watch')), h('div.grow', {}, q.title, h('small', {}, 'Added by ' + q.name)), ib('play', 'Play now', () => send('ctl', { do: 'jump', id: q.id })), ib('x', 'Remove', () => send('ctl', { do: 'drop', id: q.id }))))) : null;
+const duckSwitch = () => h('div.row', {}, h('span.grow', {}, 'Lower it while someone talks'), h('button.sw.mini', { role: 'switch', 'aria-label': 'Lower it while someone talks', 'aria-checked': String(S.duck), onclick: (e) => { S.duck = !S.duck; mem.set('duck', S.duck); e.currentTarget.setAttribute('aria-checked', S.duck); } }, h('span.kn')));
+
+const PANELS = {
+  watch: ['Watch together', () => [S.media?.mode === 'watch' ? null : h('div', {}, h('p.muted', {}, 'Everyone sees the same second. Anyone can pause, skip or add the next one.')), shareFirst('film'), addForm('watch'), duckSwitch(), queueList(), S.media?.mode === 'music' && h('button.go.soft', { onclick: () => send('ctl', { do: 'mode', mode: 'watch' }) }, 'Put what is playing on the big screen')]],
+  music: ['Music', () => {
+    const m = S.media?.mode === 'music' ? S.media : null;
+    return [m && h('div#musicSlot', { style: m.kind === 'file' && m.audio ? 'display:grid;place-items:center;border-radius:16px;background:url(/img/w-dance.jpg) center/cover' : '' }), m && h('div.row', {}, playBtn(), h('div.grow', {}, h('div.ttl', {}, m.title), h('div.sub', {}, 'Added by ' + m.name)), ib('next', 'Next song', () => send('ctl', { do: 'next' })), ib('x', 'Stop music', () => send('ctl', { do: 'stop' }))), m && seekBar(), m && sliders('Music'), !m && h('p.muted', {}, 'Everyone hears the same song at the same second.'), shareFirst('song'), spotifyUi(), addForm('music'), duckSwitch(), queueList(), !S.party && h('button.go.soft', { onclick: () => send('party', { do: 'start', type: 'dance' }) }, icon('party'), 'Turn on dance lights')];
+  }],
+  photos: ['Photos', () => {
+    const f = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: async () => { for (const x of [...f.files].slice(0, 10)) await sendPhoto(x); f.value = ''; } }), add = h('button.go', { onclick: () => f.click() }, icon('plus'), 'Add photos');
+    if (!S.photos.length) return [h('div.empty', {}, h('h3', {}, 'No photos yet'), h('p', {}, 'Add one and it opens for everyone.'), add, f)];
+    S.shot = Math.min(S.shot, S.photos.length - 1); const p = S.photos[S.shot];
+    return [h('div.shot', {}, h('img', { src: p.data, alt: 'Photo from ' + p.name })), h('div.row', {}, h('span.grow.muted', {}, 'From ' + p.name), ib('x', 'Delete this photo', () => send('unphoto', { id: p.id })), add), h('div.thumbs', {}, S.photos.map((q, i) => h('button', { 'aria-label': 'Photo ' + (i + 1), 'aria-pressed': String(i === S.shot), onclick: () => { S.shot = i; panel(); } }, h('img', { src: q.data, alt: '' })))), f];
+  }],
+  notes: ['Notes', () => { let t; return [h('p.muted', {}, 'Saved here for next time. Everyone can write.'), h('textarea#noteText', { 'aria-label': 'Shared notes', placeholder: 'Trip plans, film list, anything', value: S.notes, oninput: (e) => { S.notes = e.target.value; keep(); clearTimeout(t); t = setTimeout(() => send('notes', { text: S.notes }), 300); } })]; }],
+  chat: ['Chat', () => { const i = h('input', { 'aria-label': 'Message', placeholder: 'Message', maxLength: 1000 }), l = h('div.msgs', {}, S.chat.length ? S.chat.map(bubble) : h('p.muted', { style: 'margin:auto' }, 'Say something.')); requestAnimationFrame(() => (l.scrollTop = 1e6)); return [l, h('form.say', { onsubmit: (e) => { e.preventDefault(); if (i.value.trim()) send('chat', { text: i.value }); i.value = ''; } }, i, h('button.go', { 'aria-label': 'Send' }, icon('send')))]; }],
+  games: ['Games', () => renderGame()],
+  looks: ['Camera looks', () => looksUi()],
+  gestures: ['Gestures', () => gestureUi()],
+  style: ['Settings', () => settingsUi()],
+  party: ['Party', partyPanel]
+};
+const bubble = (c) => { const me = c.by === S.id || (S.home && c.name === S.name); return h('div.msg' + (me ? '.mine' : ''), {}, me ? null : h('small', {}, c.name), c.text); };
+function panel() { const [t, f] = PANELS[S.panel]; $('#panelTitle').textContent = S.panel === 'games' && S.game && !S.game.lobby ? gameNames[S.game.type] || play.GAMES[S.game.type]?.[0] : t; if (panel.was !== S.panel) { panel.was = S.panel; if (!still.matches) $('#panelBody').animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.85,.2,1)' }); } const b = $('#panelBody'), y = b.scrollTop; b.replaceChildren(...[f()].flat(9).filter(Boolean)); b.scrollTop = y; }
+export const refresh = (...k) => { if (!k.includes(S.panel)) return; const a = document.activeElement; if (a?.matches?.('#panelBody input:not([type=range])')) { const v = a.value, l = a.getAttribute('aria-label'), at = [a.selectionStart, a.selectionEnd]; panel(); const n = [...document.querySelectorAll('#panelBody input')].find((x) => x.getAttribute('aria-label') === l); if (n) { n.value = v; n.focus(); try { n.setSelectionRange(...at); } catch {} } } else panel(); layout(); };
+async function sendPhoto(file) {
+  try {
+    const b = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(b.width, b.height)), c = h('canvas', { width: Math.round(b.width * k), height: Math.round(b.height * k) }); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
+    let q = .85, d; do d = c.toDataURL('image/jpeg', q); while (d.length > 850e3 && (q -= .12) > .2); send('photo', { data: d });
+  } catch { toast('Could not open ' + file.name); }
+}
+setInterval(() => { const r = document.querySelector(S.media?.mode === 'music' ? '#panelBody .seek' : '#strip .seek'); if (r && !r.busy && S.media?.dur) { r.value = pos(); paint(r); r.now1.textContent = tm(pos()); } }, 500);
+
+setInterval(() => { const r = $('#strip .tabseek'); if (r && !r.busy && S.player?.dur) { r.value = tabPos(); paint(r); r.now1.textContent = tm(tabPos()); } }, 250);
+

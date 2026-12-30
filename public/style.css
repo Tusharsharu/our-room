@@ -277,7 +277,7 @@ input.otp{font:600 24px/1 ui-monospace,SFMono-Regular,Menlo,monospace!important;
 
 /* ---------- time and people top left, the length of the call bottom left, new messages bottom right ---------- */
 .top .l{gap:14px;align-items:center}.when{display:grid;line-height:1.2;white-space:nowrap}.when b{font-weight:600;font-size:16px;font-variant-numeric:tabular-nums}.when span{font-size:12.5px;color:var(--t2)}
-[data-view=room] #roomName,:root:not([data-view=room]) :is(#who,#meet){display:none}
+[data-view=room] #roomName,:root:not([data-view=room]) :is(.when,#who,#meet){display:none}
 #who{height:36px;padding:0 12px 0 10px;border-radius:18px;gap:7px;font-weight:600;background:var(--fl);font-variant-numeric:tabular-nums}#who.ask{background:var(--ac);color:var(--on)}
 #meet{position:fixed;z-index:20;left:20px;bottom:27px;display:flex;gap:10px;align-items:baseline;max-width:calc(50vw - 340px);pointer-events:none;transition:opacity .35s}#meet strong{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#meet span{color:var(--t2);font-variant-numeric:tabular-nums}
 [data-idle] #meet{opacity:.35}[data-film] #meet{bottom:22px}[data-gaming] #meet{left:50%;bottom:auto;top:11px;transform:translateX(-50%);max-width:40vw}

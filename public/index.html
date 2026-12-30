@@ -12,13 +12,14 @@
 <div class="wall light"></div><div class="wall night"></div><div class="wall mine"></div><div class="shade"></div><div class="wall fest" id="fest"></div><div class="beams" aria-hidden="true"><i></i><i></i><i></i></div>
 
 <header class="gl top">
-  <div class="l"><strong id="roomName">Our Room</strong><div class="when"><b id="clock"></b><span id="day"></span></div><button class="quiet" id="who" aria-label="People in this room" title="People in this room"><svg class="i"><use href="#i-people"/></svg><span></span></button></div>
+  <div class="l"><strong id="roomName">Our Room</strong><div class="when"><b id="clock"></b><span id="day"></span></div></div>
   <div class="m"></div>
   <div class="r">
     <button class="quiet" id="net" title="Switch voice first on or off"><i class="dot"></i><span>Good connection</span></button>
     <button class="quiet" id="invite"><svg class="i"><use href="#i-person"/></svg><span>Invite</span></button>
     <button class="ic" id="gear" aria-label="Settings" title="Settings" hidden><svg class="i"><use href="#i-style"/></svg></button>
     <button class="ic" id="whole" aria-label="Full screen" title="Full screen"><svg class="i"><use href="#i-full"/></svg></button>
+    <button class="quiet" id="who" aria-label="People in this room" title="People in this room"><svg class="i"><use href="#i-people"/></svg><span></span></button>
     <button class="ic" id="meBtn" aria-label="Your profile" title="Your profile" hidden></button>
     <button class="sw" id="theme" role="switch" aria-label="Dark mode"><svg class="i a"><use href="#i-sun"/></svg><svg class="i b"><use href="#i-moon"/></svg><span class="kn"><svg class="i s"><use href="#i-sun"/></svg><svg class="i n"><use href="#i-moon"/></svg></span></button>
   </div>
@@ -91,6 +92,7 @@
 <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
 <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+<symbol id="i-layout" viewBox="0 0 24 24"><rect x="3" y="4.500" width="18" height="15" rx="3"/><path d="M15 4.500v15M15 12h6"/></symbol>
 <symbol id="i-people" viewBox="0 0 24 24"><path d="M9 11.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM2.500 19.500c.4-3.600 3-5.500 6.500-5.500s6.100 1.900 6.500 5.500M15.500 4.900a3.500 3.500 0 0 1 0 6.300M17.800 14.400c2.100.8 3.400 2.500 3.700 5.100"/></symbol>
 <symbol id="i-person" viewBox="0 0 24 24"><path d="M9.500 11.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM3 19.500c.4-3.600 3-5.500 6.500-5.500s6.100 1.900 6.500 5.500M18.500 8v6M15.500 11h6"/></symbol>
 <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400"/></symbol>

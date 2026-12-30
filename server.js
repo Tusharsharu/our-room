@@ -111,7 +111,7 @@ function getRoom(code) {
   if (!r) {
     let saved = {};
     try { saved = JSON.parse(fs.readFileSync(path.join(DATA, code + '.json'), 'utf8')); } catch {}
-    r = { code, people: new Map(), waiting: new Map(), passes: new Set(), chat: saved.chat || [], notes: saved.notes || '', photos: saved.photos || [], name: saved.name || '', pin: !!saved.pin, last: saved.last || null, cleared: saved.cleared || 0, screen: null, media: null, queue: [], party: null, game: null };
+    r = { code, people: new Map(), waiting: new Map(), passes: new Set(), chat: saved.chat || [], notes: saved.notes || '', photos: saved.photos || [], name: saved.name || '', lay: saved.lay || null, pin: !!saved.pin, last: saved.last || null, cleared: saved.cleared || 0, screen: null, media: null, queue: [], party: null, game: null };
     if (r.pin) { r.queue = saved.queue || []; if (saved.media) r.media = { ...saved.media, playing: false, at: Date.now() }; }
     rooms.set(code, r);
   }
@@ -119,9 +119,9 @@ function getRoom(code) {
 }
 function save(r) {
   clearTimeout(r.saving);
-  r.saving = setTimeout(() => fs.writeFile(path.join(DATA, r.code + '.json'), JSON.stringify({ chat: r.chat, notes: r.notes, photos: r.photos, name: r.name, pin: r.pin, last: r.last, cleared: r.cleared, ...(r.pin && { queue: r.queue.filter((q) => q.kind === 'yt'), media: r.media?.kind === 'yt' ? { ...r.media, pos: posOf(r.media), playing: false } : r.kept || null }) }), () => {}), 800);
+  r.saving = setTimeout(() => fs.writeFile(path.join(DATA, r.code + '.json'), JSON.stringify({ chat: r.chat, notes: r.notes, photos: r.photos, name: r.name, lay: r.lay, pin: r.pin, last: r.last, cleared: r.cleared, ...(r.pin && { queue: r.queue.filter((q) => q.kind === 'yt'), media: r.media?.kind === 'yt' ? { ...r.media, pos: posOf(r.media), playing: false } : r.kept || null }) }), () => {}), 800);
 }
-const info = (r) => ({ name: r.name, pin: r.pin, last: r.last && { type: r.last.type, at: r.last.at }, cleared: r.cleared });
+const info = (r) => ({ name: r.name, pin: r.pin, last: r.last && { type: r.last.type, at: r.last.at }, cleared: r.cleared, lay: r.lay });
 // the game on the table is remembered, so a pinned room can carry on with it another day
 function note(r) { if (!games.keeps(r.game)) { if (r.game && !r.game.lobby && r.last?.type === r.game.type && r.game.state) r.last = null; return; } r.last = { type: r.game.type, state: JSON.parse(JSON.stringify(r.game.state)), names: r.game.seats.map((i, k) => r.people.get(i)?.name || (r.last?.type === r.game.type && r.last.names[k]) || null), at: Date.now() }; }
 function clear(r) { r.chat = []; r.notes = ''; r.photos = []; r.last = null; r.queue = []; r.media = null; r.game = null; r.cleared = Date.now(); all(r, { t: 'cleared', at: r.cleared }); pushMedia(r); pushGame(r); save(r); }
@@ -202,6 +202,12 @@ const DO = {
     r.notes = typeof m.notes === 'string' ? m.notes.slice(0, 20000) : '';
     r.chat = (Array.isArray(m.chat) ? m.chat : []).slice(-200).map((c) => ({ id: uid(4), by: null, name: str(c?.name, 24), text: str(c?.text, 1000), at: +c?.at || 0 })).filter((c) => c.text);
     all(r, { t: 'restored', notes: r.notes, chat: r.chat }); save(r);
+  },
+  // how faces and film are arranged, for the whole room. `at` lets a browser give back what a restarted server forgot
+  lay(r, p, m) {
+    if (!['beside', 'left', 'top', 'under', 'over', 'hide'].includes(m.f) || !['s', 'm', 'l'].includes(m.s)) return;
+    if (m.at && r.lay) return; r.lay = { f: m.f, s: m.s, at: m.at ? Math.min(+m.at || 1, Date.now()) : Date.now() };
+    all(r, { t: 'room', room: info(r), by: m.at ? null : p.id }); save(r);
   },
   room(r, p, m) { if (!p.home) return; if (typeof m.name === 'string') r.name = str(m.name, 30); if (typeof m.pin === 'boolean') r.pin = m.pin; all(r, { t: 'room', room: info(r) }); save(r); },
   clear(r, p) { if (p.home) clear(r); },

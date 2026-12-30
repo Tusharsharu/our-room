@@ -83,6 +83,8 @@ const TUNES = {
 export const tune = (type) => TUNES[type]?.();
 export const tick = (n) => note(n ? 523 : 1047, 0, n ? .18 : .7, .22, 'sine');
 export const chime = () => { note(784, 0, .3, .13, 'sine'); note(1175, .11, .5, .13, 'sine'); };
+// a new message: clear and friendly, and just as loud however low the film is set
+export const ding = () => { const v = vol.v; vol.v = .8; note(659, 0, .3, .24, 'sine'); note(988, .12, .35, .26, 'sine'); note(1319, .25, .8, .24, 'sine'); vol.v = v; };
 export const win = () => line([[72, .4], [76, .4], [79, .4], [84, 1.4]], .26, .2);
 export const pop = () => note(420, 0, .09, .16, 'sine');
 function noise(len, f, gain, sweep = 1) {

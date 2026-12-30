@@ -12,8 +12,8 @@
 <div class="wall light"></div><div class="wall night"></div><div class="wall mine"></div><div class="shade"></div><div class="wall fest" id="fest"></div><div class="beams" aria-hidden="true"><i></i><i></i><i></i></div>
 
 <header class="gl top">
-  <div class="l"><strong id="roomName">Our Room</strong><span id="callTime"></span></div>
-  <div class="m" id="clock"></div>
+  <div class="l"><strong id="roomName">Our Room</strong><div class="when"><b id="clock"></b><span id="day"></span></div><button class="quiet" id="who" aria-label="People in this room" title="People in this room"><svg class="i"><use href="#i-people"/></svg><span></span></button></div>
+  <div class="m"></div>
   <div class="r">
     <button class="quiet" id="net" title="Switch voice first on or off"><i class="dot"></i><span>Good connection</span></button>
     <button class="quiet" id="invite"><svg class="i"><use href="#i-person"/></svg><span>Invite</span></button>
@@ -55,6 +55,9 @@
 <footer id="mark"><b>Our Room</b><span>Designed &amp; built by Tushar Sharu</span><small>© 2026 Tushar Sharu · All rights reserved. Unauthorised copying, reuse or redistribution is prohibited.</small></footer>
 <canvas id="fx" aria-hidden="true"></canvas>
 <div id="toasts" role="status"></div>
+<div id="knocks" role="alert"></div>
+<div id="said" role="status"></div>
+<div id="meet"><strong></strong><span id="callTime"></span></div>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></symbol>
@@ -88,6 +91,7 @@
 <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
 <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+<symbol id="i-people" viewBox="0 0 24 24"><path d="M9 11.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM2.500 19.500c.4-3.600 3-5.500 6.500-5.500s6.100 1.900 6.500 5.500M15.500 4.900a3.500 3.500 0 0 1 0 6.300M17.800 14.400c2.100.8 3.400 2.500 3.700 5.100"/></symbol>
 <symbol id="i-person" viewBox="0 0 24 24"><path d="M9.500 11.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM3 19.500c.4-3.600 3-5.500 6.500-5.500s6.100 1.900 6.500 5.500M18.500 8v6M15.500 11h6"/></symbol>
 <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400"/></symbol>
 <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.500 14.200A8 8 0 0 1 9.800 4.500a8 8 0 1 0 9.700 9.700z"/></symbol>

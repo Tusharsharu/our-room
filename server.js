@@ -141,16 +141,19 @@ function enter(r, p, back) {
   all(r, { t: 'join', person: card(p) }, p.id); if (r.game) pushGame(r);
   if (p.home) for (const w of r.waiting.values()) tell(p, { t: 'knock', id: w.id, name: w.name });
 }
+// whatever this person was playing for everyone stops with them
+function hush(r, p) {
+  if (r.screen?.by === p.id) { r.screen = null; all(r, { t: 'screen', screen: null }); }
+  r.queue = r.queue.filter((q) => q.kind === 'yt' || q.by !== p.id);
+  if (r.media?.kind === 'file' && r.media.by === p.id) next(r); else pushMedia(r);
+  if (r.spot?.by === p.id) { r.spot = null; all(r, { t: 'spot', spot: null }); }
+}
 function leave(p) {
   clearTimeout(p.gone);
   const r = p.room; if (!r) return; if (r.people.has(p.id)) note(r);
   if (r.waiting.delete(p.id)) all(r, { t: 'unknock', id: p.id });
   if (!r.people.delete(p.id)) return;
-  all(r, { t: 'leave', id: p.id });
-  if (r.screen?.by === p.id) { r.screen = null; all(r, { t: 'screen', screen: null }); }
-  r.queue = r.queue.filter((q) => q.kind === 'yt' || q.by !== p.id);
-  if (r.media?.kind === 'file' && r.media.by === p.id) next(r); else pushMedia(r);
-  if (r.spot?.by === p.id) { r.spot = null; all(r, { t: 'spot', spot: null }); }
+  all(r, { t: 'leave', id: p.id }); hush(r, p);
   if (r.game) { r.game = games.left(r.game, p.id, ids(r), p.uid, [...r.people.values()].filter((x) => x.uid === p.uid).at(-1)?.id); pushGame(r); }
   if (!r.people.size) { save(r); if (r.pin) { r.queue = r.queue.filter((q) => q.kind === 'yt'); if (r.media) { r.media.pos = posOf(r.media); r.media.playing = false; } if (r.media?.kind !== 'yt') r.media = null; } else { r.media = null; r.queue = []; } r.party = r.game = null; if (!r.waiting.size) setTimeout(() => { if (!r.people.size && !r.waiting.size && rooms.get(r.code) === r) rooms.delete(r.code); }, 60e3).unref(); }
 }
@@ -277,7 +280,7 @@ const DO = {
 setInterval(() => { for (const r of rooms.values()) if (r.game && r.people.size && games.tick(r.game, ids(r))) pushGame(r); }, 100).unref();
 
 /* ---------- connections ---------- */
-const HOLD = 15e3;
+const HOLD = 45e3;
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1e6 });
 wss.on('connection', (ws, req) => {
   let p = { id: uid(), ws, mic: true, cam: true, budget: 200 };
@@ -295,10 +298,11 @@ wss.on('connection', (ws, req) => {
     clearTimeout(hello);
     const r = getRoom(m.code); p.name = u.name; p.mic = m.mic !== false; p.cam = m.cam !== false;
     p.home = same(m.key, keyFor(m.code));
-    // the same page coming back after its network blinked: it takes its old place, so nobody else notices
-    p.sid = str(m.sid, 40); const same1 = (x) => p.sid && x.sid === p.sid && x.uid === p.uid, was = [...r.people.values()].find(same1);
-    if (was) { const dead = was.ws; clearTimeout(was.gone); Object.assign(was, { ws, mic: p.mic, cam: p.cam, budget: 200 }); p = was; dead.terminate(); return enter(r, p, true); }
-    for (const x of [...r.waiting.values()].filter(same1)) { leave(x); x.ws.terminate(); }
+    // one account has one place in a room. The same page after a network blink, a refresh, or another device takes that place over,
+    // so nobody sees the same name twice; a page that was replaced is told and steps out
+    p.sid = str(m.sid, 40); const same1 = (x) => x.uid === p.uid, was = [...r.people.values()].find(same1);
+    if (was) { const dead = was.ws, moved = was.sid !== p.sid; clearTimeout(was.gone); if (moved) { tell(was, { t: 'elsewhere' }); dead.close(); hush(r, was); } else dead.terminate(); Object.assign(was, { ws, sid: p.sid, mic: p.mic, cam: p.cam, budget: 200, home: p.home || was.home }); p = was; return enter(r, p, true); }
+    for (const x of [...r.waiting.values()].filter(same1)) { leave(x); if (x.sid !== p.sid) tell(x, { t: 'elsewhere' }); x.ws.close(); }
     if (p.home || r.passes.has(m.pass)) return enter(r, p);
     if (r.waiting.size >= 10) { tell(p, { t: 'full' }); return ws.close(); }
     p.room = r; r.waiting.set(p.id, p); tell(p, { t: 'waiting' });

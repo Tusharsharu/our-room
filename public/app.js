@@ -677,7 +677,7 @@ function ask() {
     h('div.votes', {}, all.map((i) => { const v = g.ask[i], over = v === 'play' && yes.indexOf(i) >= g.max; return h('div', { class: v || 'wait' }, face(i === S.id ? me : S.people.get(i)), h('b', {}, nameOf(i)), h('small', {}, v === 'play' ? (over ? 'Next in line' : 'Playing') : v === 'watch' ? 'Watching' : 'Choosing')); })),
     h('div.acts2', {}, h('button.go' + (mineA === 'play' ? '' : '.soft'), { 'aria-pressed': String(mineA === 'play'), onclick: () => say('play') }, 'I will play'), h('button.go' + (mineA === 'watch' ? '' : '.soft'), { 'aria-pressed': String(mineA === 'watch'), onclick: () => say('watch') }, 'I will watch')),
     h('div.row', {}, h('small.muted.grow', {}, left ? 'Starts when everyone has chosen.' : 'Starting'), mineA === 'play' && left > 0 && h('button.mini', { onclick: () => send('game', { do: 'begin' }) }, yes.length > 1 ? 'Start now' : 'Start without them'), (g.by === S.id || S.home) && h('button.mini', { onclick: () => send('game', { do: 'stop' }) }, 'Cancel')));
-  if (!m) { $('#modals').append((m = h('div.modal.ask', {}, body))); if (g.by !== S.id) fx.chime(); } else { body.style.animation = 'none'; m.replaceChildren(body); }
+  if (!m) { $('#modals').append((m = h('div.modal.ask', {}, body))); if (g.by !== S.id) fx.came(); } else { body.style.animation = 'none'; m.replaceChildren(body); }
 }
 
 /* ---------- gestures ---------- */
@@ -784,7 +784,7 @@ function setParty(p, late) {
     }
   } else {
     const a = old.candles.filter(Boolean).length, b = p.candles.filter(Boolean).length; if (b < a) fx.pop(); if (a && !b) { fx.win(); fx.cannons('birthday'); fx.pour('birthday', 25); }
-    const fresh = p.notes.at(-1); if (fresh && fresh.id !== old.notes.at(-1)?.id) { const f = h('div.fly', { style: `left:${8 + Math.random() * 60}%;--r:${(Math.random() * 6 - 3).toFixed(1)}deg` }, fresh.text, h('small', {}, fresh.name)); $('#float').append(f); setTimeout(() => f.remove(), 8000); fx.chime(); }
+    const fresh = p.notes.at(-1); if (fresh && fresh.id !== old.notes.at(-1)?.id) { const f = h('div.fly', { style: `left:${8 + Math.random() * 60}%;--r:${(Math.random() * 6 - 3).toFixed(1)}deg` }, fresh.text, h('small', {}, fresh.name)); $('#float').append(f); setTimeout(() => f.remove(), 8000); fx.came(); }
   }
   theme(S.dark); dress(); layout(); refresh('party', 'music');
 }
@@ -807,7 +807,7 @@ const ON = {
     root.dataset.view = 'room'; for (const p of m.people) { S.people.set(p.id, p); tile(p.id, p.name); mesh.call(p.id, true); }
     listen('me', mine); bringBack(); sync(); stageUp(); play.sync(); runReader(); runMedia(); if (S.panel) panel(); setParty(m.party, m.party ? m.now - m.party.at : 0); layout(); $('#invite').hidden = !S.home; if (S.home && !m.people.length) toast('You are the first one here.', ['Invite', invitePop], 7000).dataset.alone = '';
   },
-  join({ person: p }) { const w = roomOf(code)?.with || []; if (p.name !== S.name && !w.includes(p.name)) roomSet(code, { with: [p.name, ...w].slice(0, 7) }); $('[data-alone]')?.remove(); S.people.set(p.id, p); tile(p.id, p.name); dress(); layout(); fx.chime(); cameWent(p.name, ' joined'); refresh('games', 'party'); },
+  join({ person: p }) { const w = roomOf(code)?.with || []; if (p.name !== S.name && !w.includes(p.name)) roomSet(code, { with: [p.name, ...w].slice(0, 7) }); $('[data-alone]')?.remove(); S.people.set(p.id, p); tile(p.id, p.name); dress(); layout(); fx.came(); cameWent(p.name, ' joined'); refresh('games', 'party'); },
   gesture, rt(m) { play.data(m.from, m.d); },
   room(m) {
     const was = S.room.lay?.at || 0; S.room = m.room; if ((m.room.lay?.at || 0) !== was) { mem.set('lay.' + code, m.room.lay); layChanged(); if (m.by && m.by !== S.id) { $('[data-layt]')?.remove(); toast(nameOf(m.by) + ' changed the layout for everyone').dataset.layt = ''; } }
@@ -821,7 +821,7 @@ const ON = {
   state(m) { Object.assign(S.people.get(m.id) || {}, { mic: m.mic, cam: m.cam }); dress(); },
   restored(m) { S.notes = m.notes; S.chat = m.chat; refresh('notes', 'chat'); },
   signal(m) { mesh.signal(m.from, m.data); },
-  knock(m) { if (knocks.has(m.id)) return; fx.chime(); knocks.set(m.id, m.name); setTitle(); const c = h('div.gl.kn1', {}, knocker(m.id, m.name)); c.dataset.knock = m.id; $('#knocks').append(c); whoNow(); },
+  knock(m) { if (knocks.has(m.id)) return; fx.letIn(); knocks.set(m.id, m.name); setTitle(); const c = h('div.gl.kn1', {}, knocker(m.id, m.name)); c.dataset.knock = m.id; $('#knocks').append(c); whoNow(); },
   unknock(m) { $(`[data-knock="${m.id}"]`)?.remove(); if (knocks.delete(m.id)) setTitle(); whoNow(); },
   chat({ msg }) { S.chat.push(msg); keep(); const open = S.panel === 'chat', l = open && $('.msgs'); if (l) { if (S.chat.length === 1) l.replaceChildren(); l.append(bubble(msg)); l.scrollTop = 1e6; }
     if (msg.by === S.id) return; if (mem.get('ding', true)) fx.ding();
@@ -911,7 +911,7 @@ $('#doorForm').onsubmit = async (e) => {
   e.preventDefault();
   if (!code) { const n = $('#newRoom').value.trim() || (roomsAll().length ? 'Room ' + (roomsAll().length + 1) : 'Our room'); $('#doorGo').disabled = true; const r = await fetch('/api/rooms?name=' + encodeURIComponent(n), { method: 'POST' }).then((x) => x.json()).catch(() => ({ error: 'Could not reach the server.' })); $('#doorGo').disabled = false; if (r.error) return toast(r.error); location.href = `/r/${r.code}#${r.key}`; return; }
   if (ws && !wantOut && ws.readyState < 2) return; // already on the way in
-  fx.audio(); wantOut = false; tries = 0; connect();
+  fx.audio(); fx.warm(); wantOut = false; tries = 0; connect();
 };
 
 // a waiting page kept in the browser, for when the host needs a minute to start (not while developing)

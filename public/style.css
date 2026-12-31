@@ -328,3 +328,5 @@ input.otp{font:600 24px/1 ui-monospace,SFMono-Regular,Menlo,monospace!important;
 [data-board] #meet{opacity:.8}@container (max-width:900px){.btools{flex-wrap:wrap;justify-content:center;gap:5px}}#board{container-type:inline-size}
 @media(max-width:760px){.btools{overflow-x:auto;left:6px;right:6px;transform:none;bottom:6px}.btools>div{flex:none}.bhead{top:6px;right:6px}}
 [data-theatre] #meet{color:#f4f5f8}[data-theatre] #meet span{color:#b9becb}
+
+#stage:is([data-on=share],[data-on=file]):not(.ghost){background:transparent}

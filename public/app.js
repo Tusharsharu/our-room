@@ -7,6 +7,7 @@ import { Reader } from './gestures.js';
 import * as sp from './spotify.js';
 import * as play from './play.js';
 import * as board from './board.js';
+import { Edges } from './edges.js';
 
 /* ---------- small helpers ---------- */
 export const $ = (s, r = document) => r.querySelector(s);
@@ -146,7 +147,7 @@ function fit(n, x, y, w, hh) {
 // Boxes jump to their new place at once and glide there with transforms, which stays smooth even while a film plays.
 const put = (el, b, on = true) => {
   on = !!on && !!b; const was = el._b, seen = el.classList.contains('on'); el.classList.toggle('on', on); if (!b) return;
-  if (was && b.every((v, i) => Math.abs(v - was[i]) < .5)) return;
+  if (was && b.every((v, i) => Math.abs(v - was[i]) < .1)) return;
   const live = seen && was ? el.getBoundingClientRect() : null, a = $('#area').getBoundingClientRect();
   Object.assign(el.style, { left: b[0] + 'px', top: b[1] + 'px', width: b[2] + 'px', height: b[3] + 'px' }); el._b = b;
   if (!live || !on || still.matches || !live.width) return;
@@ -195,6 +196,7 @@ export function layout() {
     if (isPin && n > 1) { const tall = small && H > W, side = tall ? 0 : Math.min(236, lw * .24), low = tall ? 110 : 0, w = Math.min(lw - (side ? side + GAP : 0), (H - (low ? low + GAP : 0)) * AR), hh = w / AR, x = (lw - w - (side ? side + GAP : 0)) / 2, y = tall ? 0 : (H - hh) / 2; T = [[x, y, w, hh], ...(tall ? fit(n - 1, 0, hh + GAP, lw, H - hh - GAP) : fit(n - 1, x + w + GAP, 0, side, H))]; }
     else if (n === 2 && !(small && H > W)) { const w = Math.min(lw, H * AR), hh = w / AR, x = (lw - w) / 2, y = (H - hh) / 2, pw = Math.max(150, w * .22), c = S.ui.corner || 'br'; T = [[x, y, w, hh], [c[1] === 'r' ? x + w - pw - 18 : x + 18, c[0] === 'b' ? y + hh - pw / AR - 18 : y + 18, pw, pw / AR]]; pip = true; }
     else T = fit(n, 0, 0, lw, H); }
+  if (stage) { const d = devicePixelRatio || 1, on = (n) => Math.round(n * d) / d, [x, y] = stage; stage = [on(x), on(y), on(x + stage[2]) - on(x), on(y + stage[3]) - on(y)]; } // whole screen pixels, or the edge shows a faint line
   const pageBox = drawing ? stage : null; if (drawing) strip = null;
   if (song) {
     const slot = open && S.panel === 'music' && $('#musicSlot');
@@ -242,20 +244,22 @@ $('#area').addEventListener('pointerdown', (e) => {
 });
 
 /* cut off the black bars around a shared film, so the film itself fills the screen */
-const eye = Object.assign(document.createElement('canvas'), { width: 96, height: 54 }).getContext('2d', { willReadFrequently: true }); let looksBack = [], cut = [0, 0, 0, 0];
+const edges = new Edges(); let cut = [0, 0, 0, 0], cutOn = null;
+const filmEl = () => (S.screen ? $('#shareVideo') : S.media?.kind === 'file' && S.media.mode === 'watch' ? (S.media.by === S.id ? $('#fileBox video') : $('#shareVideo')) : null);
 function trimBars() {
-  const v = $('#shareVideo'), on = S.ui.trim && S.screen && v.videoWidth; if (!on) { looksBack = []; return setCut([0, 0, 0, 0]); }
-  let d; try { eye.drawImage(v, 0, 0, 96, 54); d = eye.getImageData(0, 0, 96, 54).data; } catch { return; }
-  const lit = (x, y) => { const i = (y * 96 + x) * 4; return d[i] + d[i + 1] + d[i + 2] > 54; }, row = (y) => { for (let x = 0; x < 96; x++) if (lit(x, y)) return true; }, col = (x) => { for (let y = 0; y < 54; y++) if (lit(x, y)) return true; };
-  let t = 0, b = 0, l = 0, r = 0; while (t < 27 && !row(t)) t++; if (t === 27) return; while (b < 26 && !row(53 - b)) b++; while (l < 48 && !col(l)) l++; while (r < 47 && !col(95 - r)) r++;
-  looksBack = [...looksBack, [t, r, b, l]].slice(-14); if (looksBack.length < 4) return;
-  const m = [0, 1, 2, 3].map((k) => Math.min(...looksBack.map((q) => q[k]))); setCut([m[0] / 54, m[1] / 96, m[2] / 54, m[3] / 96].map((q) => (q > .012 && q < .34 ? q : 0)));
+  const v = filmEl(), key = v && (S.screen ? 's' + S.screen.by : S.media.id); if (key !== cutOn) { cutOn = key; edges.reset(); }
+  if (!v?.videoWidth) return setCut(v, [0, 0, 0, 0]); if (document.hidden) return; const w = v.videoWidth, hh = v.videoHeight; let c = [0, 0, 0, 0];
+  if (S.ui.trim) try { c = edges.feed(v, w, hh); } catch { return; } setCut(v, c, w, hh);
 }
-function setCut(c) {
-  const v = $('#shareVideo'), ar = v.videoWidth ? (v.videoWidth * (1 - c[1] - c[3])) / (v.videoHeight * (1 - c[0] - c[2])) : AR; if (c.every((q, i) => Math.abs(q - cut[i]) < .004) && Math.abs((S.ar || AR) - ar) < .02) return;
-  cut = c; S.ar = Math.min(2.6, Math.max(1.2, ar)); v.style.objectViewBox = c.some(Boolean) ? `inset(${c.map((q) => (q * 100).toFixed(2) + '%').join(' ')})` : ''; if (S.screen || S.media?.kind === 'file') layout();
+function setCut(v, c, w, hh) {
+  // half a pixel more on a cut side, so the black next to it cannot bleed in when the picture is scaled
+  const q = v && w ? c.map((n) => (n ? n + .5 : 0)) : [0, 0, 0, 0], ar = w ? (w - q[1] - q[3]) / (hh - q[0] - q[2]) : AR, part = w ? [q[0] / hh, q[1] / w, q[2] / hh, q[3] / w] : q;
+  const box1 = part.some(Boolean) ? `inset(${part.map((n) => (n * 100).toFixed(4) + '%').join(' ')})` : ''; if (v && v.style.objectViewBox !== box1) v.style.objectViewBox = box1;
+  const to = Math.min(2.8, Math.max(1.1, ar)), fit1 = to === ar ? 'fill' : ''; if (v && v.style.objectFit !== fit1) v.style.objectFit = fit1; // the box has the film's own shape, so filling it neither stretches nor leaves a line
+  cut = part; if (Math.abs((S.ar || AR) - to) < .003 * to) return; // a hair of rounding is not worth moving the picture
+  S.ar = to; if (v) layout();
 }
-setInterval(trimBars, 900); $('#shareVideo').addEventListener('resize', () => { looksBack = []; trimBars(); });
+setInterval(trimBars, 500); $('#shareVideo').addEventListener('resize', trimBars);
 addEventListener('resize', layout);
 
 /* ---------- bottom bar ---------- */
@@ -675,7 +679,7 @@ function sure(title, text, acts) { const m = h('div.modal', { onclick: (e) => e.
 const erase = (x) => fetch('/api/erase', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: x.code, key: x.key }) }).then((y) => y.json()).catch(() => ({ error: 'Could not reach the server.' }));
 async function forget(c) { roomCut(c); try { for (const k of ['ui.', 'pass.']) localStorage.removeItem('room.' + k + c); } catch {} await box('readwrite', (s) => s.delete(c)); await box('readwrite', (s) => s.delete('own-wall:' + c)); }
 const askDelete = (x, done) => !x.key ? sure(`Remove ${roomLabel(x)}?`, 'It leaves your list. You can join again with the code.', [['Remove from my list', async () => { await forget(x.code); done(); }]]) : sure(`Delete ${roomLabel(x)}?`, 'Remove it from your list only, or erase its chat, notes, photos and saved games for everyone.', [['Remove from my list', async () => { await forget(x.code); done(); }], ['Erase for everyone', async () => { const e = await erase(x); if (e.error) return toast(e.error); await forget(x.code); done(); }, '.danger']]);
-const resetLook = async () => { Object.assign(S.ui, JSON.parse(JSON.stringify(FRESH))); saveUi(); await box('readwrite', (s) => s.delete(wallKey)); dressRoom(); camera.set(S.ui.look); looksBack = []; trimBars(); layout(); };
+const resetLook = async () => { Object.assign(S.ui, JSON.parse(JSON.stringify(FRESH))); saveUi(); await box('readwrite', (s) => s.delete(wallKey)); dressRoom(); camera.set(S.ui.look); edges.reset(); trimBars(); layout(); };
 function gamesUi() {
   const w = (() => { try { return JSON.parse(localStorage.getItem('room.world') || '{}'); } catch { return {}; } })(), setW = (o) => { try { localStorage.setItem('room.world', JSON.stringify({ ...w, ...o })); } catch {} };
   return [choice('Picture quality', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], w.quality || 'medium', (k) => { setW({ quality: k }); play.quality(k); }), h('small.muted', {}, 'Lower it if a game feels slow.'),

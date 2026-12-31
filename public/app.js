@@ -6,6 +6,7 @@ import { Camera, FILTERS, SCENES, sceneUrl } from './camera.js';
 import { Reader } from './gestures.js';
 import * as sp from './spotify.js';
 import * as play from './play.js';
+import * as board from './board.js';
 
 /* ---------- small helpers ---------- */
 export const $ = (s, r = document) => r.querySelector(s);
@@ -27,7 +28,7 @@ const range = (value, max, label, oninput, extra = {}) => { const r = h('input',
 const paint = (r) => r.style.setProperty('--p', (r.max > 0 ? (r.value / r.max) * 100 : 0) + '%');
 const initials = (n) => (n || '?').split(/\s+/).map((w) => [...w][0]).slice(0, 2).join('').toUpperCase();
 export const root = document.documentElement;
-function toast(text, act, ms = 4500) { const t = h('div.toast.gl', {}, h('span', {}, text), act ? h('button.go', { onclick: () => { t.remove(); act[1](); } }, act[0]) : null); $('#toasts').append(t); if (ms) setTimeout(() => t.remove(), ms); return t; }
+export function toast(text, act, ms = 4500) { const t = h('div.toast.gl', {}, h('span', {}, text), act ? h('button.go', { onclick: () => { t.remove(); act[1](); } }, act[0]) : null); $('#toasts').append(t); if (ms) setTimeout(() => t.remove(), ms); return t; }
 
 /* ---------- state ---------- */
 const code = location.pathname.match(/^\/r\/([a-z0-9]{10})$/)?.[1];
@@ -49,9 +50,15 @@ const pos = () => (S.media ? (S.media.playing ? S.media.pos + (now() - S.media.a
 /* ---------- a copy of notes, chat and photos in your own browser ---------- */
 const box = (mode, fn) => new Promise((ok) => { try { const o = indexedDB.open('our-room', 1); o.onupgradeneeded = () => o.result.createObjectStore('rooms'); o.onerror = () => ok(null); o.onsuccess = () => { const q = fn(o.result.transaction('rooms', mode).objectStore('rooms')); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); }; } catch { ok(null); } });
 let keeping = 0;
-function keep() { if (!S.home) return; clearTimeout(keeping); keeping = setTimeout(() => box('readwrite', (s) => s.put({ notes: S.notes, chat: S.chat, photos: S.photos, last: S.last || null, cleared: S.room.cleared || 0 }, code)), 1500); }
+function keep() { if (!S.home) return; clearTimeout(keeping); keeping = setTimeout(() => box('readwrite', (s) => s.put({ notes: S.notes, chat: S.chat, photos: S.photos, board: S.board && { bg: S.board.bg, pages: S.board.pages }, last: S.last || null, cleared: S.room.cleared || 0 }, code)), 1500); }
+export const keepSoon = () => keep();
+// a free server forgets when it sleeps; pages come back one at a time, and only onto an empty board
+function giveBoard(b) {
+  if (!b?.pages || S.board?.pages.some((g) => g.length)) return; let pg = 0;
+  for (let items of b.pages.filter((g) => g.length)) { while (items.length && JSON.stringify(items).length > 900e3) { const big = items.reduce((a, x) => ((x.d?.length || 0) > (a.d?.length || 0) ? x : a)); items = big.d ? items.filter((x) => x !== big) : items.slice(0, items.length >> 1); } if (items.length) send('board', { do: 'give', pg: pg++, bg: b.bg, items }); }
+}
 async function bringBack() {
-  if (!S.home) return; const c = await box('readonly', (s) => s.get(code)); if (!c || (c.cleared || 0) < (S.room.cleared || 0)) return keep(); S.last = c.last || null;
+  if (!S.home) return; const c = await box('readonly', (s) => s.get(code)); if (!c || (c.cleared || 0) < (S.room.cleared || 0)) return keep(); S.last = c.last || null; giveBoard(c.board);
   if (S.notes || S.chat.length || S.photos.length) { if (c.last && !S.room.last) send('restore', { last: c.last, cleared: c.cleared }); return keep(); } if (c.last) send('restore', { last: c.last, cleared: c.cleared });
   if (c.notes || c.chat?.length) send('restore', { notes: c.notes, chat: c.chat, cleared: c.cleared });
   for (const p of c.photos || []) { S.quiet = true; send('photo', { data: p.data, name: p.name }); await new Promise((r) => setTimeout(r, 150)); } setTimeout(() => (S.quiet = false), 1500);
@@ -74,7 +81,7 @@ function said(m) {
 function tile(id, name) {
   let t = tiles.get(id); if (t) return t;
   const v = h('video', { autoplay: true, playsInline: true, muted: id === 'me' });
-  t = { id, v, el: h('section.tile' + (id === 'me' ? '.me' : ''), { 'aria-label': name }, v, h('div.ava', {}, initials(name)), h('div.tag'), id !== 'me' && S.home && !S.people.get(id)?.home ? h('button.ic.kick', { 'aria-label': 'Remove ' + name, title: 'Remove', onclick: () => send('remove', { id }) }, icon('x')) : null) };
+  t = { id, v, el: h('section.tile' + (id === 'me' ? '.me' : ''), { 'aria-label': name }, v, h('div.ava', {}, initials(name)), h('div.tag')) };
   tiles.set(id, t); $('#area').append(t.el); return t;
 }
 function dress() {
@@ -118,12 +125,13 @@ setInterval(() => {
   for (const [id, e] of ears) { const muted = id === 'me' ? !S.mic : !S.people.get(id)?.mic; if (!muted && level(e) > .045) { e.hot = t; talkedAt = t; } tiles.get(id)?.el.classList.toggle('talk', t - e.hot < 450); }
   loudness();
 }, 120);
+const quietFor = new Set();
 let vol = .5;
 function loudness() {
   const goal = S.vol * (S.duck && Date.now() - talkedAt < 900 ? .35 : 1); vol += (goal - vol) * .25;
   $('#shareVideo').volume = Math.min(1, vol); const f = $('#fileBox video'); if (f) f.volume = Math.min(1, vol);
   if (yt?.setVolume) { const v = Math.round(vol * 100); if (v !== yt.was) { yt.was = v; yt.setVolume(v); } }
-  for (const t of tiles.values()) if (t.id !== 'me') t.v.volume = S.voice;
+  for (const t of tiles.values()) if (t.id !== 'me') t.v.volume = quietFor.has(t.id) ? 0 : S.voice;
   fx.setVolume(S.vol);
 }
 
@@ -148,12 +156,14 @@ const put = (el, b, on = true) => {
 const lay = () => { const m = S.ui.lay, r = S.room.lay; return m && m.at > (r?.at || 0) ? m : r || { f: 'beside', s: 'm', at: 0 }; };
 const SIZE = { s: 170, m: 236, l: 320 };
 export function layout() {
-  const view = root.dataset.view, playing = view === 'room' && play.showing(), watching = view === 'room' && !playing && (S.screen || S.media?.mode === 'watch'), small0 = innerWidth < 760, big = (watching || playing) && !small0;
+  const view = root.dataset.view, drawing = view === 'room' && board.showing(), playing = view === 'room' && !drawing && play.showing(), watching = view === 'room' && !playing && (drawing || S.screen || S.media?.mode === 'watch'), small0 = innerWidth < 760, big = (watching || playing) && !small0;
   root.toggleAttribute('data-theatre', big); root.toggleAttribute('data-gaming', !!playing); root.toggleAttribute('data-film', big && !playing);
   const A = $('#area'), W = A.clientWidth, H = A.clientHeight, small = W < 760;
   const list = [...(view === 'room' ? [...tiles.values()].filter((t) => t.id !== 'me') : []), tiles.get('me')].filter(Boolean), n = list.length;
-  const st = $('#stage'), sp_ = $('#strip'), pn = $('#panel'), gb = $('#gameBox'), song = view === 'room' && !watching && S.media, open = view === 'room' && S.panel, ar = S.screen || S.media?.kind === 'file' ? S.ar || AR : AR;
-  let T = [], stage = null, strip = null, panel = null, game = null, pip = false, hidden = false, dock = 0;
+  // whoever is pinned comes first and gets the big place
+  const who = S.pin === undefined ? S.room.star : S.pin, pinned = view === 'room' && list.findIndex((t) => t.id === (who === S.id ? 'me' : who)); if (pinned > 0) list.unshift(...list.splice(pinned, 1)); const isPin = pinned !== false && pinned >= 0;
+  const st = $('#stage'), sp_ = $('#strip'), pn = $('#panel'), gb = $('#gameBox'), song = view === 'room' && S.media?.mode === 'music' && (drawing || !watching), open = view === 'room' && S.panel, ar = drawing ? AR : S.screen || S.media?.kind === 'file' ? S.ar || AR : AR;
+  let T = [], stage = null, strip = null, panel = null, game = null, pip = false, hidden = false, dock = 0, ghost = false;
   if (view === 'door') {
     const w = Math.min(620, W, (H - 110) * AR), y = Math.max(0, (H - w / AR - 100) / 2); T = [[(W - w) / 2, y, w, w / AR]];
     Object.assign($('#door').style, { top: A.offsetTop + y + w / AR + 14 + 'px', width: w + 'px' });
@@ -182,17 +192,38 @@ export function layout() {
     T = open ? fit(n, 0, y, W, th) : fit(n, 0, y, W, H - y); if (open) panel = [0, y + th + 8, W, H - y - th - 8];
   } else if (open && small) { const th = Math.min(110, H * .2); T = fit(n, 0, 0, W, th); panel = [0, th + 8, W, H - th - 8]; }
   else { const lw = open ? W - GAP - (S.panel === 'games' && S.game ? Math.max(560, W * .5) : Math.min(430, W * .42)) : W; if (open) panel = [lw + GAP, 0, W - lw - GAP, H];
-    if (n === 2 && !(small && H > W)) { const w = Math.min(lw, H * AR), hh = w / AR, x = (lw - w) / 2, y = (H - hh) / 2, pw = Math.max(150, w * .22), c = S.ui.corner || 'br'; T = [[x, y, w, hh], [c[1] === 'r' ? x + w - pw - 18 : x + 18, c[0] === 'b' ? y + hh - pw / AR - 18 : y + 18, pw, pw / AR]]; pip = true; }
+    if (isPin && n > 1) { const tall = small && H > W, side = tall ? 0 : Math.min(236, lw * .24), low = tall ? 110 : 0, w = Math.min(lw - (side ? side + GAP : 0), (H - (low ? low + GAP : 0)) * AR), hh = w / AR, x = (lw - w - (side ? side + GAP : 0)) / 2, y = tall ? 0 : (H - hh) / 2; T = [[x, y, w, hh], ...(tall ? fit(n - 1, 0, hh + GAP, lw, H - hh - GAP) : fit(n - 1, x + w + GAP, 0, side, H))]; }
+    else if (n === 2 && !(small && H > W)) { const w = Math.min(lw, H * AR), hh = w / AR, x = (lw - w) / 2, y = (H - hh) / 2, pw = Math.max(150, w * .22), c = S.ui.corner || 'br'; T = [[x, y, w, hh], [c[1] === 'r' ? x + w - pw - 18 : x + 18, c[0] === 'b' ? y + hh - pw / AR - 18 : y + 18, pw, pw / AR]]; pip = true; }
     else T = fit(n, 0, 0, lw, H); }
+  const pageBox = drawing ? stage : null; if (drawing) strip = null;
   if (song) {
     const slot = open && S.panel === 'music' && $('#musicSlot');
-    if (slot) { const pad = small ? 15 : 21, w = panel[2] - pad * 2, hh = Math.min(w / AR, innerHeight * .34); slot.style.height = hh + 'px'; stage = [panel[0] + pad, panel[1] + (small ? 63 : 67), w, hh]; } else { const w = Math.min(big ? 220 : 280, W * .4); stage = big ? [16, 16, w, w / AR] : [T[0][0] + 14, T[0][1] + 14, w, w / AR]; }
+    if (slot) { const pad = small ? 15 : 21, w = panel[2] - pad * 2, hh = Math.min(w / AR, innerHeight * .34); slot.style.height = hh + 'px'; stage = [panel[0] + pad, panel[1] + (small ? 63 : 67), w, hh]; }
+    else { ghost = true; stage = [W - 214, H - 120, 214, 120]; } // a song is for listening: its picture stays out of sight until Music is open
     if (S.media.kind === 'file' && S.media.audio) stage = slot ? stage : null;
   }
   list.forEach((t, i) => { put(t.el, T[i], !hidden); t.el.classList.toggle('pip', pip && (big || t.id === 'me')); t.el.classList.toggle('tiny', T[i][2] < 200); });
-  put(st, stage, stage); put(sp_, strip, strip); sp_.classList.toggle('under', !big); put(pn, panel, panel); put(gb, game, game);
-  root.toggleAttribute('data-dock', !!dock); st.style.zIndex = song ? 6 : 3; play.resize(); wake();
+  const page = drawing && stage && !song ? stage : drawing ? pageBox : null; if (drawing && !song) { stage = null; strip = null; }
+  put($('#board'), page, page); st.classList.toggle('ghost', ghost); put(st, stage, stage); put(sp_, strip, strip); sp_.classList.toggle('under', !big); put(pn, panel, panel); put(gb, game, game);
+  root.toggleAttribute('data-dock', !!dock); root.toggleAttribute('data-board', drawing); glowBox = big && !playing && !drawing ? stage : null; lightUp(); st.style.zIndex = song ? 6 : 3; play.resize(); wake();
 }
+/* ambient light: the colours at the picture's edge spill softly into the dark around it */
+let glowBox = null, glowJob = 0, glowPic = null;
+const glowOn = () => S.ui.glow ?? !!S.room.glow;
+function lightUp() {
+  const c = $('#glow'), on = !!glowBox && glowOn(); c.classList.toggle('on', on); if (!on) { clearInterval(glowJob); glowJob = 0; return; }
+  const [x, y, w, hh] = glowBox; Object.assign(c.style, { left: x - w * .035 + 'px', top: y - hh * .05 + 'px', width: w * 1.07 + 'px', height: hh * 1.1 + 'px' }); if (!glowJob) { glowJob = setInterval(shine, still.matches ? 1200 : 90); shine(); }
+}
+function shine() {
+  if (document.hidden) return; const c = $('#glow'), x = c.getContext('2d'), m = S.media; let src = null, a = cut;
+  if (!S.screen && m?.kind === 'yt') { // a YouTube frame cannot be read, so its cover gives the colours
+    if (glowPic?.id !== m.yt) { glowPic = new Image(); glowPic.id = m.yt; glowPic.src = `https://i.ytimg.com/vi/${m.yt}/hqdefault.jpg`; } if (glowPic.complete && glowPic.naturalWidth) src = glowPic; a = [.125, 0, .125, 0];
+  } else { const v = !S.screen && m?.kind === 'file' && m.by === S.id ? $('#fileBox video') : $('#shareVideo'); if (v?.videoWidth) src = v; }
+  if (!src) return x.clearRect(0, 0, 64, 36); const W0 = src.videoWidth || src.naturalWidth, H0 = src.videoHeight || src.naturalHeight;
+  x.globalAlpha = .22; // mixing each frame into the last keeps the light calm
+  try { x.drawImage(src, W0 * a[3], H0 * a[0], W0 * (1 - a[1] - a[3]), H0 * (1 - a[0] - a[2]), 0, 0, 64, 36); } catch {} x.globalAlpha = 1;
+}
+
 /* controls step aside while you watch */
 let sleep = 0;
 function wake(e) {
@@ -230,13 +261,13 @@ addEventListener('resize', layout);
 /* ---------- bottom bar ---------- */
 // Few things up front. The rest is one tap away in More.
 const APPS = [['share', 'Share'], ['watch', 'Watch'], ['games', 'Games'], ['chat', 'Chat']];
-const MORE = [['music', 'Music'], ['party', 'Party'], ['photos', 'Photos'], ['notes', 'Notes'], ['looks', 'Camera looks', 'wow'], ['gestures', 'Gestures', 'hand'], ['lay', 'Layout', 'layout'], ['style', 'Settings', 'style']];
+const MORE = [['music', 'Music'], ['party', 'Party'], ['board', 'Whiteboard', 'board'], ['photos', 'Photos'], ['notes', 'Notes'], ['looks', 'Camera looks', 'wow'], ['gestures', 'Gestures', 'hand'], ['lay', 'Layout', 'layout'], ['style', 'Settings', 'style']];
 // swaps only the buttons that changed, so nothing else redraws
 function freshen(el, next) {
   if (el.children.length !== next.length || next.some((n, i) => n.children.length !== el.children[i].children.length)) return el.replaceChildren(...next);
   next.forEach((n, i) => [...n.children].forEach((b, k) => { const old = el.children[i].children[k]; if (old.outerHTML !== b.outerHTML) old.replaceWith(b); }));
 }
-function bar() {
+export function bar() {
   const b = (k, lab, ic, cls, fn, more) => h('button.it' + cls, { 'aria-label': lab, title: lab, onclick: fn, id: 'b-' + k }, icon(ic), more), pod = (...k) => h('div.pod.gl', {}, ...k), inRoom = root.dataset.view === 'room';
   const extra = MORE.find(([k]) => k === S.panel), on = (k) => (k === 'share' ? S.screen?.by === S.id : S.panel === k);
   const first = pod(b('mic', S.mic ? 'Turn microphone off' : 'Turn microphone on', S.mic ? 'mic' : 'micoff', S.mic ? '.ico' : '.ico.off', () => flip('mic')), b('cam', S.cam ? 'Turn camera off' : 'Turn camera on', S.cam ? 'cam' : 'camoff', S.cam ? '.ico' : '.ico.off', () => flip('cam')), !inRoom && b('looks', 'Camera looks', 'wow', '.ico', looksPop));
@@ -245,7 +276,7 @@ function bar() {
       b('more', extra ? extra[1] : 'More', extra ? extra[2] || extra[0] : 'more', extra ? '.on' : '', morePop, h('span.lb', {}, extra ? extra[1] : 'More'))),
     pod(b('end', 'Leave', 'end', '.end', leave, h('span', {}, 'Leave')))] : [first]));
 }
-const morePop = () => pop('more', h('div.grid', {}, MORE.map(([k, n, ic]) => h('button.app', { id: 'm-' + k, onclick: () => { shut(); if (k === 'lay') layPop(); else openPanel(S.panel === k ? null : k); } }, icon(ic || k), h('span', {}, n)))), h('div.faces', {}, [['heart', 'Love', '#f0607a'], ['star', 'Star', '#e2a92f'], ['party', 'Celebrate', '#38a4d8'], ['wow', 'Wow', '#8b7bff']].map(([k, n, c]) => h('button', { 'aria-label': n, title: n, style: 'color:' + c, onclick: () => send('react', { kind: k }) }, icon(k)))));
+const morePop = () => pop('more', h('div.grid', {}, MORE.map(([k, n, ic]) => h('button.app', { id: 'm-' + k, onclick: () => { shut(); if (k === 'lay') layPop(); else if (k === 'board') board.toggle(); else openPanel(S.panel === k ? null : k); } }, icon(ic || k), h('span', {}, n)))));
 /* where the faces go while a film, a shared screen or a game is on */
 const LAYS = [['beside', 'Right side'], ['left', 'Left side'], ['top', 'Above'], ['under', 'Below'], ['over', 'On the picture'], ['hide', 'Only the picture']];
 function setLay(o) {
@@ -261,9 +292,9 @@ function layUi() {
 }
 const layPop = () => pop('lay', h('h2', {}, 'Layout'), layUi());
 const looksPop = () => pop('looks', h('div.scrolly', {}, looksUi(true)));
-function pop(cls, ...kids) { const old = $('.pop'); if (old) { const same = old.dataset.k === cls; old.remove(); if (same) return null; } const p = h('section.pop.gl' + (cls === 'invite' || cls === 'me' || cls === 'who' ? '.right' : ''), { role: 'dialog' }, ...kids); p.dataset.k = cls; $('#pops').append(p); return p; }
+function pop(cls, ...kids) { const old = $('.pop'); if (old) { const same = old.dataset.k === cls; old.remove(); if (same) return null; } const p = h('section.pop.gl' + (cls === 'invite' || cls === 'me' || cls === 'who' || cls === 'song' ? '.right' : ''), { role: 'dialog' }, ...kids); p.dataset.k = cls; $('#pops').append(p); return p; }
 const shut = () => $('.pop')?.remove();
-addEventListener('pointerdown', (e) => { if (!e.target.closest('.pop,#b-share,#b-more,#b-looks,#meBtn,#who,#b-lay,.hint')) shut(); });
+addEventListener('pointerdown', (e) => { if (!e.target.closest('.pop,#b-share,#b-more,#b-looks,#meBtn,#who,#song,#b-lay,.hint')) shut(); });
 addEventListener('keydown', (e) => { if (e.key === 'Escape') shut(); });
 
 /* ---------- sharing a tab, window or screen ---------- */
@@ -384,7 +415,7 @@ function stageUp() {
   const stream = src === S.id ? shared : src ? mesh?.peers.get(src)?.share : null; if (v.srcObject !== (stream || null)) v.srcObject = stream || null;
   v.muted = src === S.id && !S.ownSound; if (stream) v.play().catch(() => {});
   st.dataset.on = S.screen ? 'share' : m?.kind === 'yt' ? 'yt' : m?.kind === 'file' ? (m.by === S.id ? 'file' : 'share') : ''; st.classList.toggle('steer', !!S.steer); st.setAttribute('aria-label', S.screen ? 'Shared by ' + nameOf(S.screen.by) : m?.title || 'Playing together');
-  strip(); layout(); bar();
+  strip(); layout(); bar(); songNow();
 }
 const sliders = (what) => h('div.row', {}, h('label.vol', {}, 'Voices', range(S.voice * 100, 100, 'Voices volume', (x) => { S.voice = x / 100; mem.set('voice', S.voice); })), h('label.vol', {}, what, range(S.vol * 100, 100, what + ' volume', (x) => { S.vol = x / 100; mem.set('vol', S.vol); })));
 // sound hides behind one button in the player
@@ -416,7 +447,7 @@ for (const k of ['#stage', '#strip']) { $(k).addEventListener('pointermove', () 
 /* ---------- the whole screen, with no browser around it ---------- */
 function goFull(on = !document.fullscreenElement) { if (!on) return document.fullscreenElement && document.exitFullscreen(); root.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => toast('This browser did not allow full screen.')); }
 document.addEventListener('fullscreenchange', () => { const on = !!document.fullscreenElement; root.toggleAttribute('data-full', on); $('#full').setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen'); $('#whole').setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen'); layout(); if (on && !mem.get('fulltip')) { mem.set('fulltip', 1); toast('Double tap again, or press Esc, to come back.'); } });
-$('#area').addEventListener('dblclick', (e) => { if (!e.target.closest('button,input,textarea,a,#panel,#strip,#gameBox')) goFull(); });
+$('#area').addEventListener('dblclick', (e) => { if (!e.target.closest('button,input,textarea,a,#panel,#strip,#gameBox,#board')) goFull(); });
 { let last = null, at = 0; addEventListener('keydown', (e) => { const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'range'; if (typing || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return; if (e.key === 'f' && e.target !== touch) return goFull(); if (!e.key.startsWith('Arrow') || root.hasAttribute('data-gaming') || e.target.type === 'range' || e.target === touch) return void (last = null); if (last === e.key && Date.now() - at < 380) { last = null; goFull(); } else { last = e.key; at = Date.now(); } }); }
 // everything that used to sit in the top bar, behind your picture
 const mePop = () => pop('me', h('h2', {}, me?.name || 'You'), code && S.home && root.dataset.view === 'room' && h('button.opt', { onclick: () => { shut(); invitePop(); } }, icon('person'), h('b', {}, 'Invite')), h('button.opt', { onclick: () => { shut(); goFull(); } }, icon('full'), h('b', {}, document.fullscreenElement ? 'Leave full screen' : 'Full screen')), h('div.opt.dk', {}, icon(S.dark ? 'moon' : 'sun'), sw('Dark mode', S.dark, () => $('#theme').click())),
@@ -425,13 +456,41 @@ $('#meBtn').onclick = mePop;
 /* who is here, and who is at the door */
 const knocker = (id, name) => h('div.wh', {}, face({ name }), h('span', {}, h('b', {}, name), h('small', {}, 'wants to join')), h('button.go', { onclick: () => answer(id, true) }, 'Let in'), ib('x', 'Not now', () => answer(id, false)));
 const answer = (id, ok) => send('admit', { id, ok });
+let whoOpen = null;
+const pinNow = () => (S.pin === undefined ? S.room.star : S.pin) || null;
+function whoRow(p) {
+  const pin = pinNow() === p.id, item = (ic, t, fn, cls = '') => h('button.opt' + cls, { onclick: () => { whoOpen = null; fn(); whoNow(); } }, icon(ic), h('b', {}, t));
+  return [h('div.wh', {}, face(p), h('span', {}, h('b', {}, p.name), p.you || S.raised?.has(p.id) ? h('small', {}, S.raised?.has(p.id) ? 'Hand raised' : 'You') : null), pin ? icon('pin') : null, p.mic ? null : icon('micoff'), p.cam ? null : icon('camoff'), h('button.ic', { 'aria-label': 'Options for ' + p.name, title: 'Options', 'aria-expanded': String(whoOpen === p.id), onclick: () => { whoOpen = whoOpen === p.id ? null : p.id; whoNow(); } }, icon('dots'))),
+    whoOpen === p.id && h('div.whm', {}, item('pin', pin ? 'Unpin' : 'Pin for me', () => { S.pin = pin ? null : p.id; layout(); }),
+      S.home && item('people', S.room.star === p.id ? 'Stop showing big for everyone' : 'Show big for everyone', () => { S.pin = undefined; send('star', { id: S.room.star === p.id ? null : p.id }); }),
+      !p.you && item('sound', quietFor.has(p.id) ? 'Hear them again' : 'Mute for me', () => { quietFor.has(p.id) ? quietFor.delete(p.id) : quietFor.add(p.id); }),
+      S.home && !p.you && p.mic && item('micoff', 'Turn off their microphone', () => send('quiet', { id: p.id })),
+      S.home && !p.you && item('x', 'Remove from the room', () => send('remove', { id: p.id }), '.dangerous'))];
+}
 const whoList = () => [h('h2', {}, `In this room (${S.people.size + 1})`), knocks.size ? h('div.asks', {}, [...knocks].map(([id, n]) => knocker(id, n))) : null,
-  h('div.scrolly', {}, [{ id: S.id, name: (S.name || me?.name || 'You'), you: true, mic: S.mic, cam: S.cam, pic: S.pic, hue: S.hue }, ...[...S.people].map(([id, p]) => ({ ...p, id }))].map((p) => h('div.wh', {}, face(p), h('span', {}, h('b', {}, p.name), p.you ? h('small', {}, 'You') : null), p.mic ? null : icon('micoff'), p.cam ? null : icon('camoff'), S.home && !p.you && !p.home ? ib('x', 'Remove ' + p.name, () => send('remove', { id: p.id })) : null))),
+  h('div.scrolly', {}, [{ id: S.id, name: (S.name || me?.name || 'You'), you: true, mic: S.mic, cam: S.cam, pic: S.pic, hue: S.hue }, ...[...S.people].map(([id, p]) => ({ ...p, id }))].map(whoRow)),
   S.home ? h('button.opt', { onclick: () => { shut(); invitePop(); } }, icon('person'), h('b', {}, 'Invite')) : null].filter(Boolean);
 function whoNow() {
   $('#who span').textContent = S.people.size + 1; $('#who').classList.toggle('ask', !!knocks.size); const p = $('.pop'); if (p?.dataset.k === 'who') p.replaceChildren(...whoList());
 }
-$('#who').onclick = () => pop('who', ...whoList());
+$('#who').onclick = () => { whoOpen = null; pop('who', ...whoList()); };
+/* the song that is on: a small button beside the people, there only while something plays */
+const tune = () => (S.media?.mode === 'music' ? { t: S.media.title, by: 'Added by ' + S.media.name, on: S.media.playing } : S.spot ? { t: S.spot.title, by: `${S.spot.artist}, on Spotify`, on: S.spot.playing, sp: true, img: S.spot.img } : null);
+function songUi() {
+  const x = tune(); if (!x) return [];
+  return [h('div.sg', {}, x.img ? h('img', { src: x.img, alt: '' }) : h('span.eqb', {}, icon('music')), h('span', {}, h('b', {}, x.t), h('small', {}, x.by))),
+    h('div.row.sgc', {}, x.sp ? ib('back', 'Previous song', () => spDo('prev')) : ib('back', 'From the start', () => send('ctl', { do: 'seek', to: 0 })), h('button.pp', { 'aria-label': x.on ? 'Pause for everyone' : 'Play for everyone', onclick: () => (x.sp ? spDo(x.on ? 'pause' : 'play') : send('ctl', { do: x.on ? 'pause' : 'play' })) }, icon(x.on ? 'pause' : 'play')), ib('next', 'Next song', () => (x.sp ? spDo('next') : send('ctl', { do: 'next' })))),
+    !x.sp && seekBar(), !x.sp && h('label.vol', {}, 'Volume', range(S.vol * 100, 100, 'Music volume', (v) => { S.vol = v / 100; mem.set('vol', S.vol); })),
+    h('button.opt', { onclick: () => { shut(); openPanel('music'); } }, icon('plus'), h('b', {}, 'Open Music and add songs')),
+    S.party && h('button.opt', { onclick: () => { shut(); send('party', { do: 'stop' }); } }, icon('party'), h('b', {}, 'End the party')),
+    h('button.opt.dangerous', { onclick: () => { shut(); if (x.sp) { spDo('pause'); } else send('ctl', { do: 'stop' }); } }, icon('x'), h('b', {}, x.sp ? 'Pause Spotify' : 'Stop the music'))].filter(Boolean);
+}
+function songNow() {
+  const x = root.dataset.view === 'room' && tune(), b = $('#song'); b.hidden = !x; if (x) { b.querySelector('span').textContent = x.t; b.classList.toggle('still', !x.on); b.setAttribute('aria-label', 'Now playing: ' + x.t); }
+  const p = $('.pop'); if (p?.dataset.k === 'song') { if (!x) shut(); else if (!p.querySelector('input:active')) p.replaceChildren(...songUi()); }
+}
+$('#song').onclick = () => pop('song', ...songUi());
+$('#ribbon').onclick = (e) => { if (e.target.closest('button')) send('party', { do: 'stop' }); };
 $('#whole').onclick = () => goFull();
 $('#full').onclick = () => goFull();
 
@@ -455,7 +514,7 @@ const PANELS = {
   watch: ['Watch together', () => [S.media?.mode === 'watch' ? null : h('div', {}, h('p.muted', {}, 'Everyone sees the same second. Anyone can pause, skip or add the next one.')), shareFirst('film'), addForm('watch'), duckSwitch(), queueList(), S.media?.mode === 'music' && h('button.go.soft', { onclick: () => send('ctl', { do: 'mode', mode: 'watch' }) }, 'Put what is playing on the big screen')]],
   music: ['Music', () => {
     const m = S.media?.mode === 'music' ? S.media : null;
-    return [m && h('div#musicSlot', { style: m.kind === 'file' && m.audio ? 'display:grid;place-items:center;border-radius:16px;background:url(/img/w-dance.jpg) center/cover' : '' }), m && h('div.row', {}, playBtn(), h('div.grow', {}, h('div.ttl', {}, m.title), h('div.sub', {}, 'Added by ' + m.name)), ib('next', 'Next song', () => send('ctl', { do: 'next' })), ib('x', 'Stop music', () => send('ctl', { do: 'stop' }))), m && seekBar(), m && sliders('Music'), !m && h('p.muted', {}, 'Everyone hears the same song at the same second.'), shareFirst('song'), spotifyUi(), addForm('music'), duckSwitch(), queueList(), !S.party && h('button.go.soft', { onclick: () => send('party', { do: 'start', type: 'dance' }) }, icon('party'), 'Turn on dance lights')];
+    return [m && h('div#musicSlot', { style: m.kind === 'file' && m.audio ? 'display:grid;place-items:center;border-radius:16px;background:url(/img/w-dance.jpg) center/cover' : '' }), m && h('div.row', {}, playBtn(), h('div.grow', {}, h('div.ttl', {}, m.title), h('div.sub', {}, 'Added by ' + m.name)), ib('next', 'Next song', () => send('ctl', { do: 'next' })), ib('x', 'Stop music', () => send('ctl', { do: 'stop' }))), m && seekBar(), m && sliders('Music'), !m && h('p.muted', {}, 'Everyone hears the same song at the same second.'), spotifyUi(), shareFirst('song'), addForm('music'), duckSwitch(), queueList(), !S.party && h('button.go.soft', { onclick: () => send('party', { do: 'start', type: 'dance' }) }, icon('party'), 'Turn on dance lights')];
   }],
   photos: ['Photos', () => {
     const f = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: async () => { for (const x of [...f.files].slice(0, 10)) await sendPhoto(x); f.value = ''; } }), add = h('button.go', { onclick: () => f.click() }, icon('plus'), 'Add photos');
@@ -536,6 +595,7 @@ function styleUi() {
     h('label.vol', {}, 'Dim it', range(u.dim, 85, 'Dim the background', (x) => set({ dim: x }))),
     h('h3', {}, 'Colour'), swatches([['', 'Default', 'background:#8fbcff'], ['#ffb59b', 'Peach', 'background:#ffb59b'], ['#f3a6c4', 'Pink', 'background:#f3a6c4'], ['#c5b3ff', 'Lilac', 'background:#c5b3ff'], ['#8fe0c0', 'Mint', 'background:#8fe0c0'], ['#f2d17c', 'Gold', 'background:#f2d17c']], u.accent, (k) => set({ accent: k })),
     h('h3', {}, 'While watching or playing'), layUi(),
+    sw('Ambient light', glowOn(), (v) => { if (S.home) { u.glow = undefined; S.room.glow = v; send('room', { glow: v }); } else u.glow = v; saveUi(); lightUp(); }, S.home ? 'The film\'s colours glow softly around it, for everyone in this room.' : 'The film\'s colours glow softly around it.'),
     sw('Hide buttons when I stop moving', u.hide, (v) => set({ hide: v })), sw('Cut off black bars', u.trim, (v) => { set({ trim: v }); trimBars(); }), h('p.muted', {}, 'Background, colour and these switches are only for you.')];
 }
 
@@ -682,7 +742,14 @@ function ask() {
 
 /* ---------- gestures ---------- */
 let reader = null; const faces = new Map();
-const MOVES = { slap: ['Slap', 'Swipe an open hand across the camera'], kiss: ['Kisses', 'Pout for half a second'], heart: ['Hearts', 'Make a heart with both hands'], thumb: ['Stars', 'Hold a thumbs up'], peace: ['Confetti', 'Hold two fingers up'] };
+// name, how to do it with the camera, and whether it is aimed at someone
+const MOVES = {
+  kiss: ['Kisses', 'Pout your lips'], heart: ['Hearts', 'Heart with both hands'], hug: ['Hug', 'Both palms open', 1], flowers: ['Flowers', 'Tap only', 1],
+  slap: ['Slap', 'Swipe your open hand', 1], punch: ['Punch', 'Push a fist forward', 1], tomato: ['Tomato', 'Thumbs down', 1], laugh: ['Haha', 'Tap only'], sleepy: ['Sleepy', 'Tap only'],
+  thumb: ['Stars', 'Thumbs up'], clap: ['Applause', 'Clap your hands'], peace: ['Confetti', 'Two fingers up'], rock: ['Rock', 'Index and little finger up'], wow: ['Wow', 'Open your mouth wide'],
+  raise: ['Raise hand', 'Hold one palm up still']
+};
+const MOVE_SETS = [['Love', ['kiss', 'heart', 'hug', 'flowers']], ['Fun', ['slap', 'punch', 'tomato', 'laugh', 'sleepy']], ['Cheer', ['thumb', 'clap', 'peace', 'rock', 'wow']], ['Class', ['raise']]];
 async function runReader() {
   const want = S.ui.gest && root.dataset.view === 'room' && S.cam; if (!want) return reader?.stop();
   reader ??= new Reader($('.tile.me video'), (kind, x) => send('gesture', { kind, dir: x?.dir, to: aim() }), (f) => { faces.set('me', f); if (Date.now() - (runReader.at || 0) > 700) { runReader.at = Date.now(); mesh?.say({ k: 'face', f }); } }); reader.video = $('.tile.me video');
@@ -692,10 +759,17 @@ const aim = () => (S.people.has(S.ui.aim) ? S.ui.aim : [...S.people.keys()][0] |
 function gestureUi() {
   const o = [...S.people.values()];
   return [sw('Read my gestures', S.ui.gest, (v) => { S.ui.gest = v; saveUi(); if (v) toast(S.cam ? 'Getting ready. The first time takes a few seconds.' : 'Turn your camera on for this.'); runReader(); }, 'Your camera picture is read on this laptop only.'), sw('Show gestures on my screen', S.ui.see, (v) => { S.ui.see = v; saveUi(); }),
-    o.length > 1 && choice('Slap goes to', o.map((p) => [p.id, p.name]), aim(), (k) => { S.ui.aim = k; saveUi(); }), h('h3', {}, 'What you can do'),
-    h('div.moves', {}, Object.entries(MOVES).map(([k, [n, how]]) => h('button', { onclick: () => send('gesture', { kind: k, dir: 1, to: aim() }) }, h('b', {}, n), h('small', {}, how)))), h('p.muted', {}, 'Tap one to send it without the camera.')];
+    o.length > 1 && choice('Send to', o.map((p) => [p.id, p.name]), aim(), (k) => { S.ui.aim = k; saveUi(); }),
+    MOVE_SETS.map(([t, l]) => h('div.mvs', {}, h('h3', {}, t), h('div.moves', {}, l.map((k) => h('button', { title: MOVES[k][1], onclick: () => send('gesture', { kind: k, dir: 1, to: aim() }) }, icon('g-' + k), h('span', {}, h('b', {}, MOVES[k][0]), h('small', {}, MOVES[k][1]))))))), h('p.muted', {}, 'Tap one to send it, or do it in front of your camera.')];
 }
 const HAND = '<svg viewBox="0 0 120 130"><defs><linearGradient id="hs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f7cfae"/><stop offset=".55" stop-color="#e0a27a"/><stop offset="1" stop-color="#b87450"/></linearGradient></defs><path d="M39 126c-9-10-21-27-29-41-5-9 5-16 13-8l13 13V26c0-11 14-11 15 0l2 30 2-44c1-11 15-11 15 0l1 44 5-39c1-10 15-9 14 2l-3 41 7-27c3-10 15-7 13 3-5 27-7 45-13 62-4 12-11 21-17 28z" fill="url(#hs)"/><path d="M42 88c8-6 24-8 38-2M44 100c12-2 22 1 30 8M40 28c3-2 6-2 9 0M57 15c3-2 7-2 10 0M77 19c3-2 6-2 9 0M96 34c3-1 5-1 7 1" fill="none" stroke="#a5623f" stroke-opacity=".55" stroke-width="1.6" stroke-linecap="round"/></svg>';
+const GLOVE = '<svg viewBox="0 0 100 100"><path d="M22 40c0-16 12-26 30-26s32 10 32 28c0 14-6 24-14 30v14H32V72c-8-6-10-18-10-32z" fill="#d8322c"/><path d="M22 46c-8-2-14 4-12 12s12 14 24 10l8-6c4-4 2-12-4-12z" fill="#b8231f"/><path d="M32 78h38v10H32z" fill="#f4f1ec"/><path d="M40 26c8-4 22-4 30 4" stroke="#ff8d80" stroke-width="5" stroke-linecap="round" fill="none"/></svg>', TOMATO = '<svg viewBox="0 0 100 100"><circle cx="50" cy="56" r="36" fill="#e03a26"/><path d="M30 40c4-8 12-12 20-12" stroke="#ff9a84" stroke-width="6" stroke-linecap="round" fill="none"/><path d="M50 26l-16-6 10 12-8 6 14-4 14 4-8-6 10-12z" fill="#3f8f3a"/></svg>', SPLAT = '<svg viewBox="0 0 120 120"><path d="M60 14c8 0 8 14 16 16s16-10 22-4-4 14 0 22 18 6 18 14-14 8-16 16 10 16 4 22-14-4-22 0-6 16-14 16-6-14-14-18-16 8-22 2 6-14 2-22S14 72 14 62s16-6 20-14-8-14-2-20 12 4 18 0 4-14 10-14z" fill="#d9301f" opacity=".9"/><g fill="#ffd9a8"><ellipse cx="50" cy="54" rx="3" ry="5"/><ellipse cx="68" cy="60" rx="3" ry="5"/><ellipse cx="58" cy="74" rx="3" ry="5"/></g><path d="M52 104c0 8 2 12 4 12s4-4 4-12" fill="#d9301f"/></svg>';
+function shake(el, d, k0) { if (still.matches) return; for (const v of el.querySelectorAll('video,.ava')) { const me = v.closest('.me') && v.tagName === 'VIDEO', base = me ? 'scaleX(-1) ' : ''; v.animate([0, 1, -.6, .35, -.15, 0].map((k) => ({ transform: `${base}translateX(${k * d * k0 * (me ? -1 : 1) * 9}%) rotate(${k * d * k0 * 7}deg) scale(1.08)` })), { duration: 560, easing: 'ease-out' }); } }
+// a raised hand stays up for a while, on the picture and in the list; raising it again takes it down
+function raised(id) {
+  S.raised ??= new Map(); const el = tiles.get(id === S.id ? 'me' : id)?.el, off = () => { clearTimeout(S.raised?.get(id)); S.raised?.delete(id); el?.querySelector('.up')?.remove(); whoNow(); };
+  if (S.raised.has(id)) return off(); el?.append(h('div.up', { 'aria-label': 'Hand raised' }, icon('g-raise'))); S.raised.set(id, setTimeout(off, 60e3)); if (id !== S.id) { fx.came(); toast(nameOf(id) + ' raised a hand'); } whoNow();
+}
 function gesture(m) {
   if (!S.ui.see) return;
   const key = (id) => (id === S.id ? 'me' : id), from = tiles.get(key(m.id))?.el, to = tiles.get(key(m.to || m.id))?.el;
@@ -704,12 +778,26 @@ function gesture(m) {
   if (m.kind === 'kiss') return fx.kisses(ax, ay + a.b.height * .08);
   if (m.kind === 'heart') { fx.react('heart', ax, ay); return void setTimeout(() => fx.react('heart', ax, ay), 250); }
   if (m.kind === 'thumb') return fx.react('star', ax, ay); if (m.kind === 'peace') { fx.cannons('dance'); return fx.pop(); }
-  if (!to) return; const t = spotOf(to, m.to), size = Math.max(70, t.b.width * Math.min(.5, t.s * 1.7)), d = m.id === S.id ? m.dir : -m.dir, hand = h('div.hand', { style: `width:${size}px;left:${t.x * 100}%;top:${t.y * 100}%` }); hand.innerHTML = HAND; to.append(hand);
+  if (m.kind === 'raise') return raised(m.id);
+  if (m.kind === 'clap') { fx.claps(); return fx.react('star', ax, ay); }
+  if (m.kind === 'wow' || m.kind === 'laugh' || m.kind === 'sleepy') { fx.words({ wow: ['Wow!'], laugh: ['Ha', 'ha', 'ha!'], sleepy: ['z', 'Z', 'Z'] }[m.kind], ax, ay, a.b.width); return m.kind === 'wow' ? fx.react('wow', ax, ay) : undefined; }
+  if (m.kind === 'rock') { fx.riff(); fx.burst(ax, ay, ['spark', 'star'], ['#ffb347', '#ff5e3a', '#ffe28a', '#ffffff'], 46, 620); return shake(from, 1, .5); }
+  if (!to) return; const goal = spotOf(to, m.to), gx = goal.b.left + goal.b.width * goal.x, gy = goal.b.top + goal.b.height * goal.y;
+  if (m.kind === 'flowers') return fx.flowers(goal.b);
+  if (m.kind === 'hug') { for (const [x, y] of [[ax, ay], [gx, gy]]) fx.react('heart', x, y); for (const e of new Set([from, to])) { const w = h('div.hug'); e.append(w); setTimeout(() => w.remove(), 2600); } return; }
+  if (m.kind === 'punch' || m.kind === 'tomato') {
+    const s0 = Math.max(64, goal.b.width * Math.min(.36, goal.s * 1.2)), f = h('div.shot1', { style: `width:${s0}px;height:${s0}px;left:${gx}px;top:${gy}px` }); f.innerHTML = m.kind === 'punch' ? GLOVE : TOMATO; $('#float').append(f); const mine1 = m.id === S.id, fromX = mine1 && from === to ? innerWidth / 2 - gx : ax - gx, fromY = mine1 && from === to ? innerHeight - gy : ay - gy;
+    f.animate([{ transform: `translate(-50%,-50%) translate(${fromX}px,${fromY}px) scale(.35) rotate(${m.kind === 'tomato' ? -240 : 0}deg)`, opacity: 1 }, { transform: 'translate(-50%,-50%) scale(1.25)', opacity: 1 }], { duration: 330, easing: 'cubic-bezier(.5,0,1,.7)' }).onfinish = () => {
+      f.remove(); shake(to, 1, m.kind === 'punch' ? 1.2 : .6); if (m.kind === 'punch') { fx.thud(); fx.burst(gx, gy, ['star', 'spark'], ['#ffd76a', '#ffffff', '#ff7b54'], 24, 380); fx.words(['Pow!'], gx, gy, goal.b.width); }
+      else { fx.splat(); fx.burst(gx, gy, ['dot'], ['#d9301f', '#f0563f', '#ffb39c'], 30, 330); const sp1 = h('div.splat', { style: `width:${s0 * 1.5}px;left:${goal.x * 100}%;top:${goal.y * 100}%` }); sp1.innerHTML = SPLAT; to.append(sp1); setTimeout(() => sp1.remove(), 3400); }
+    }; return;
+  }
+  const t = spotOf(to, m.to), size = Math.max(70, t.b.width * Math.min(.5, t.s * 1.7)), d = m.id === S.id ? m.dir : -m.dir, hand = h('div.hand', { style: `width:${size}px;left:${t.x * 100}%;top:${t.y * 100}%` }); hand.innerHTML = HAND; to.append(hand);
   hand.animate([{ transform: `translate(-50%,-50%) translateX(${-d * t.b.width * .9}px) rotate(${-d * 40}deg) scaleX(${d})`, opacity: 1 }, { transform: `translate(-50%,-50%) translateX(0) rotate(${d * 6}deg) scaleX(${d * .8}) scaleY(1.06)`, opacity: 1, offset: .36, easing: 'ease-out' }, { transform: `translate(-50%,-50%) translateX(${d * t.b.width * .7}px) rotate(${d * 50}deg) scaleX(${d})`, opacity: 0 }], { duration: 520, easing: 'cubic-bezier(.5,0,.9,.6)' }).onfinish = () => hand.remove();
   setTimeout(() => {
     fx.smackHand(); fx.burst(t.b.left + t.b.width * t.x, t.b.top + t.b.height * t.y, ['star', 'spark'], ['#ffd76a', '#ffffff', '#ff9d6b'], 16, 260);
     const mark = h('div.print', { style: `width:${size * .72}px;left:${(t.x - d * .02) * 100}%;top:${(t.y + .04) * 100}%;--r:${d * 14}deg;--f:${d}` }); mark.innerHTML = HAND; to.append(mark); setTimeout(() => mark.remove(), 3200);
-    if (!still.matches) for (const v of to.querySelectorAll('video,.ava')) { const me = v.closest('.me') && v.tagName === 'VIDEO', base = me ? 'scaleX(-1) ' : ''; v.animate([0, 1, -.6, .35, -.15, 0].map((k) => ({ transform: `${base}translateX(${k * d * (me ? -1 : 1) * 9}%) rotate(${k * d * 7}deg) scale(1.08)` })), { duration: 560, easing: 'ease-out' }); }
+    shake(to, d, 1);
   }, 185);
 }
 
@@ -717,13 +805,21 @@ function gesture(m) {
 let spSong = null, spFound = [], spAt = 0, spLead = false;
 const spPos = () => (S.spot ? S.spot.pos + (S.spot.playing ? now() - S.spot.at : 0) : 0), spTry = async (f) => { try { return await f(); } catch (e) { toast(sp.say(e), null, 7000); return null; } };
 function spotifyUi() {
-  if (!sp.possible()) return h('details.more', {}, h('summary', {}, 'Connect Spotify'), h('p.muted', {}, 'Spotify needs a free developer key first. It takes five minutes, and the steps are in the README. Until then, share your Spotify browser tab.'));
-  if (!sp.connected()) return h('button.go.soft', { onclick: () => sp.signIn() }, icon('music'), 'Connect Spotify');
+  const card = (sub, act) => h('div.spc', {}, h('span.eqb', {}, icon('music')), h('span', {}, h('b', {}, 'Spotify'), h('small', {}, sub)), act);
+  if (!sp.possible()) return S.home ? card('Not set up yet. It takes five minutes, once.', h('button.go.sm', { onclick: spotifySetup }, 'Set up')) : card('The host has to set it up once for this room.', null);
+  if (!sp.connected()) return card('Play songs from your own account.', h('button.go.sm', { onclick: () => sp.signIn() }, 'Connect'));
   const s = S.spot, i = h('input', { 'aria-label': 'Search Spotify', placeholder: 'Search Spotify' });
   return h('div.fields.spot', {}, s && h('div.row', {}, s.img && h('img', { src: s.img, alt: '' }), h('div.grow', {}, h('div.ttl', {}, s.title), h('div.sub', {}, `${s.artist}, from ${s.name}`)), ib('back', 'Previous', () => spDo('prev')), h('button.pp', { 'aria-label': s.playing ? 'Pause' : 'Play', onclick: () => spDo(s.playing ? 'pause' : 'play') }, icon(s.playing ? 'pause' : 'play')), ib('next', 'Next', () => spDo('next'))),
     h('form.say', { onsubmit: async (e) => { e.preventDefault(); if (!i.value.trim()) return; const v = i.value; spFound = (await spTry(() => sp.search(v))) || []; refresh('music'); } }, i, h('button.go', { 'aria-label': 'Search' }, icon('send'))),
     spFound.map((x) => h('div.q', {}, x.img ? h('img', { src: x.img, alt: '' }) : null, h('div.grow', {}, x.title, h('small', {}, x.artist)), ib('play', 'Play for everyone', () => { spFound = []; spDo('uri', x); }))),
     h('div.row', {}, h('small.muted.grow', {}, s ? 'Everyone connected hears this at the same second.' : 'Play anything in your Spotify app and it shows up here.'), h('button.mini', { onclick: () => { sp.signOut(); if (S.spot?.by === S.id) send('spot', {}); refresh('music'); } }, 'Disconnect')));
+}
+function spotifySetup() {
+  const addr = location.origin + '/spotify.html', st = (n, ...t) => h('div.step', {}, h('b', {}, String(n)), h('span', {}, ...t)), i = h('input', { 'aria-label': 'Client ID', placeholder: 'Paste the Client ID here', spellcheck: false, autocomplete: 'off' }), err = h('p.err');
+  const m = h('div.modal', { onclick: (e) => e.target === m && m.remove() }, h('section.gl', {}, h('h2', {}, 'Set up Spotify'), h('p', {}, 'Spotify gives every app its own free ID. Only you do this, and only once.'), h('div', {},
+    st(1, 'Open ', h('a', { href: 'https://developer.spotify.com/dashboard', target: '_blank', rel: 'noopener' }, 'developer.spotify.com/dashboard'), ', sign in and press Create app. That account needs Premium.'), st(2, 'As Redirect URI, add ', h('button.code', { type: 'button', title: 'Copy', onclick: () => navigator.clipboard.writeText(addr).then(() => toast('Copied.')) }, addr), ' and tick Web API.'), st(3, 'Under User Management add the Spotify email of everyone who will connect. Five people at most.'), st(4, 'Copy the Client ID and paste it here.')),
+    h('form.fields', { onsubmit: (e) => { e.preventDefault(); const v = i.value.trim(); if (!/^[0-9a-f]{32}$/.test(v)) return void (err.textContent = 'A Client ID is 32 letters and numbers. Do not paste the Client secret.'); send('room', { spid: v }); m.remove(); toast('Done. Everyone in this room can press Connect now.', null, 6000); } }, i, err, h('div.acts2', {}, h('button.go', {}, 'Save'), h('button.go.soft', { type: 'button', onclick: () => m.remove() }, 'Not now')))));
+  $('#modals').append(m); i.focus();
 }
 async function spDo(what, x) {
   if (S.spot && S.spot.by !== S.id && what !== 'uri') return send('spotctl', { do: what });
@@ -753,7 +849,7 @@ function partyPanel() {
   }
   const end = h('button.go.soft', { onclick: () => send('party', { do: 'stop' }) }, 'End the party'), boom = h('button.go', { onclick: () => send('react', { kind: 'party' }) }, icon('party'), 'More confetti');
   if (p.type === 'birthday') { const lit = p.candles.some(Boolean); return [cake(p), h('p', { style: 'text-align:center' }, lit ? 'Tap a flame to blow it out, or blow into your microphone.' : 'Make a wish!'), lit ? h('button.go', { onclick: blowMic }, icon('mic'), blowing ? 'Blow now!' : 'Blow with the microphone') : h('button.go', { onclick: () => send('party', { do: 'light' }) }, 'Light them again'), h('div.row', { style: 'justify-content:center' }, boom, end)]; }
-  if (p.type === 'dance') return [h('div.empty', {}, h('h3', {}, 'The lights are on'), h('p', {}, S.media ? 'Now playing: ' + S.media.title : 'Put on a song and dance.'), h('button.go', { onclick: () => openPanel('music') }, icon('music'), 'Open music')), h('div.row', { style: 'justify-content:center' }, boom, end)];
+  if (p.type === 'dance') { const x = tune(); return [x ? h('div.sg.big', {}, h('span.eqb', {}, icon('music')), h('span', {}, h('b', {}, x.t), h('small', {}, x.by)), ib(x.on ? 'pause' : 'play', x.on ? 'Pause' : 'Play', () => (x.sp ? spDo(x.on ? 'pause' : 'play') : send('ctl', { do: x.on ? 'pause' : 'play' }))), !x.sp && ib('next', 'Next song', () => send('ctl', { do: 'next' })), !x.sp && ib('x', 'Stop the music', () => send('ctl', { do: 'stop' }))) : h('div.empty', {}, h('h3', {}, 'The lights are on'), h('p', {}, 'Put on a song and dance.')), addForm('music'), spotifyUi(), queueList(), h('div.row', { style: 'justify-content:center' }, boom, end), h('p.muted', { style: 'text-align:center' }, 'Ending the party stops its music too.')]; }
   const i = h('input', { 'aria-label': 'Kind words', placeholder: p.who ? `Something kind for ${p.who}` : 'Something kind', maxLength: 160 });
   return [h('p.muted', {}, 'Your words float across everyone\u2019s screen.'), h('form.say', { onsubmit: (e) => { e.preventDefault(); if (i.value.trim()) send('party', { do: 'note', text: i.value }); i.value = ''; } }, i, h('button.go', { 'aria-label': 'Send' }, icon('send'))), h('div.wishes', {}, [...p.notes].reverse().map((n) => h('div.wish', {}, n.text, h('small', {}, n.name)))), h('div.row', { style: 'justify-content:center' }, boom, end)];
 }
@@ -769,9 +865,9 @@ function blowMic() {
 let introJob = 0;
 function setParty(p, late) {
   const old = S.party; S.party = p; const el = $('#intro');
-  if (!p) { clearTimeout(introJob); el.className = ''; el.replaceChildren(); fx.stop(); root.removeAttribute('data-party'); root.removeAttribute('data-ribbon'); $('#ribbon').classList.remove('on'); }
+  if (!p) { if (old?.type === 'dance' && S.spot?.by === S.id && S.spot.playing) spDo('pause'); clearTimeout(introJob); el.className = ''; el.replaceChildren(); fx.stop(); root.removeAttribute('data-party'); root.removeAttribute('data-ribbon'); $('#ribbon').classList.remove('on'); }
   else if (old?.id !== p.id) {
-    const title = PARTY[p.type][2](p.who); $('#fest').style.backgroundImage = `url(/img/w-${p.type}.jpg)`; $('#ribbon').textContent = title;
+    const title = PARTY[p.type][2](p.who); $('#fest').style.backgroundImage = `url(/img/w-${p.type}.jpg)`; $('#ribbon').replaceChildren(h('span', {}, title), h('button', { 'aria-label': 'End the party', title: 'End the party' }, icon('x')));
     const settle = () => { root.dataset.ribbon = ''; $('#ribbon').classList.add('on'); layout(); };
     if (late > 12000) { root.dataset.party = p.type; settle(); fx.pour(p.type, 15); }
     else {
@@ -801,26 +897,30 @@ const ON = {
     S.id = m.id; S.home = m.home; S.skew = m.now - Date.now(); if (m.pass) mem.set('pass.' + code, m.pass); S.joined ||= Date.now();
     Object.assign(S, { chat: m.chat, notes: m.notes, photos: m.photos, screen: m.screen, media: m.media, queue: m.queue, game: m.game, spot: m.spot }); S.people.clear();
     for (const [k, t] of tiles) if (k !== 'me') { t.el.remove(); tiles.delete(k); ears.delete(k); }
-    mesh?.close(); if (m.ice) ice = m.ice; mesh = new Mesh({ ice, send: (to, data) => send('signal', { to, data }), onStream, onQuality, onData: (id, d) => { if (d.k === 'face') faces.set(id, d.f); else play.data(id, d); }, onLink: (id, s) => { if (s === 'connected' || s === 'failed' || s === 'disconnected') tiles.get(id)?.el.classList.toggle('away', s !== 'connected'); } }); mesh.want = mem.get('sharq', 'auto');
+    mesh?.close(); if (m.ice) ice = m.ice; mesh = new Mesh({ ice, send: (to, data) => send('signal', { to, data }), onStream, onQuality, onData: (id, d) => { if (d.k === 'face') faces.set(id, d.f); else if (d.k === 'laser') board.point(id, d.x, d.y); else play.data(id, d); }, onLink: (id, s) => { if (s === 'connected' || s === 'failed' || s === 'disconnected') tiles.get(id)?.el.classList.toggle('away', s !== 'connected'); } }); mesh.want = mem.get('sharq', 'auto');
     mine.getTracks().forEach((t) => (mesh.local[t.kind === 'audio' ? MIC : CAM] = t)); play.setLink((o) => { if (mesh.say(o)) send('rt', { d: o }); }); if (shared) stopShare(true);
-    S.room = m.room || S.room; if (S.room.lay) mem.set('lay.' + code, S.room.lay); else if (mem.get('lay.' + code)) { S.room.lay = mem.get('lay.' + code); send('lay', S.room.lay); } { const mineR = roomOf(code) || {}; roomAdd({ code, at: Date.now(), with: m.people.map((p) => p.name) }); if (S.home && mineR.renamed && mineR.name) { send('room', { name: mineR.name }); roomSet(code, { renamed: false }); S.room = { ...S.room, name: mineR.name }; } else if (m.room?.name) roomSet(code, { name: m.room.name }); else if (S.home && mineR.name) send('room', { name: mineR.name }); if (S.home && mineR.pin && !m.room?.pin) send('room', { pin: true }); } titled();
+    S.room = m.room || S.room; { const id = mem.get('spid.' + code); if (!S.room.spid && id && S.home) send('room', { spid: id }); sp.use(S.room.spid || id); } S.pin = undefined; board.start(m.board);
+    if (S.room.lay) mem.set('lay.' + code, S.room.lay); else if (mem.get('lay.' + code)) { S.room.lay = mem.get('lay.' + code); send('lay', S.room.lay); } { const mineR = roomOf(code) || {}; roomAdd({ code, at: Date.now(), with: m.people.map((p) => p.name) }); if (S.home && mineR.renamed && mineR.name) { send('room', { name: mineR.name }); roomSet(code, { renamed: false }); S.room = { ...S.room, name: mineR.name }; } else if (m.room?.name) roomSet(code, { name: m.room.name }); else if (S.home && mineR.name) send('room', { name: mineR.name }); if (S.home && mineR.pin && !m.room?.pin) send('room', { pin: true }); } titled();
     root.dataset.view = 'room'; for (const p of m.people) { S.people.set(p.id, p); tile(p.id, p.name); mesh.call(p.id, true); }
     listen('me', mine); bringBack(); sync(); stageUp(); play.sync(); runReader(); runMedia(); if (S.panel) panel(); setParty(m.party, m.party ? m.now - m.party.at : 0); layout(); $('#invite').hidden = !S.home; if (S.home && !m.people.length) toast('You are the first one here.', ['Invite', invitePop], 7000).dataset.alone = '';
   },
   join({ person: p }) { const w = roomOf(code)?.with || []; if (p.name !== S.name && !w.includes(p.name)) roomSet(code, { with: [p.name, ...w].slice(0, 7) }); $('[data-alone]')?.remove(); S.people.set(p.id, p); tile(p.id, p.name); dress(); layout(); fx.came(); cameWent(p.name, ' joined'); refresh('games', 'party'); },
-  gesture, rt(m) { play.data(m.from, m.d); },
+  gesture, rt(m) { if (m.d?.k === 'laser') board.point(m.from, m.d.x, m.d.y); else play.data(m.from, m.d); },
   room(m) {
-    const was = S.room.lay?.at || 0; S.room = m.room; if ((m.room.lay?.at || 0) !== was) { mem.set('lay.' + code, m.room.lay); layChanged(); if (m.by && m.by !== S.id) { $('[data-layt]')?.remove(); toast(nameOf(m.by) + ' changed the layout for everyone').dataset.layt = ''; } }
-    if (m.room.name && m.room.name !== roomOf(code)?.name) roomSet(code, { name: m.room.name }); titled(); refresh('style', 'games'); },
+    const was = S.room.lay?.at || 0, star = S.room.star; S.room = m.room; sp.use(m.room.spid); if (star !== m.room.star) { S.pin = undefined; } lightUp(); layout(); whoNow();
+    if (m.room.spid) mem.set('spid.' + code, m.room.spid); if ((m.room.lay?.at || 0) !== was) { mem.set('lay.' + code, m.room.lay); layChanged(); if (m.by && m.by !== S.id) { $('[data-layt]')?.remove(); toast(nameOf(m.by) + ' changed the layout for everyone').dataset.layt = ''; } }
+    if (m.room.name && m.room.name !== roomOf(code)?.name) roomSet(code, { name: m.room.name }); titled(); refresh('style', 'games', 'music', 'party'); },
   loggedout() { goOut(); toast('Please sign in again.'); setTimeout(() => location.reload(), 1200); },
   named(m) { const p = S.people.get(m.id); if (p) Object.assign(p, { name: m.name, pic: m.pic, hue: m.hue }); dress(); play.sync(); },
   cleared(m) { S.chat = []; S.notes = ''; S.photos = []; S.last = null; S.room.cleared = m.at; S.room.last = null; box('readwrite', (s) => s.put({ notes: '', chat: [], photos: [], cleared: m.at }, code)); if (S.panel) panel(); toast('This room was cleared.'); },
-  spot(m) { S.spot = m.spot; if (m.now) S.skew = m.now - Date.now(); refresh('music'); spFollow(spSong); },
+  spot(m) { S.spot = m.spot; if (m.now) S.skew = m.now - Date.now(); refresh('music'); songNow(); spFollow(spSong); },
   spotctl(m) { spDo(m.do, m.uri ? { uri: m.uri } : null); },
-  leave({ id }) { faces.delete(id); const n = nameOf(id); mesh.drop(id); S.people.delete(id); ears.delete(id); tiles.get(id)?.el.remove(); tiles.delete(id); layout(); whoNow(); cameWent(n, ' left'); refresh('games'); },
+  leave({ id }) { faces.delete(id); S.raised?.delete(id); quietFor.delete(id); if (S.pin === id) S.pin = undefined; const n = nameOf(id); mesh.drop(id); S.people.delete(id); ears.delete(id); tiles.get(id)?.el.remove(); tiles.delete(id); layout(); whoNow(); cameWent(n, ' left'); refresh('games'); },
   state(m) { Object.assign(S.people.get(m.id) || {}, { mic: m.mic, cam: m.cam }); dress(); },
   restored(m) { S.notes = m.notes; S.chat = m.chat; refresh('notes', 'chat'); },
   signal(m) { mesh.signal(m.from, m.data); },
+  board(m) { board.news(m); },
+  async quiet(m) { if (S.mic) { await flip('mic'); toast(m.by + ' turned your microphone off.'); } },
   knock(m) { if (knocks.has(m.id)) return; fx.letIn(); knocks.set(m.id, m.name); setTitle(); const c = h('div.gl.kn1', {}, knocker(m.id, m.name)); c.dataset.knock = m.id; $('#knocks').append(c); whoNow(); },
   unknock(m) { $(`[data-knock="${m.id}"]`)?.remove(); if (knocks.delete(m.id)) setTitle(); whoNow(); },
   chat({ msg }) { S.chat.push(msg); keep(); const open = S.panel === 'chat', l = open && $('.msgs'); if (l) { if (S.chat.length === 1) l.replaceChildren(); l.append(bubble(msg)); l.scrollTop = 1e6; }
@@ -893,7 +993,7 @@ function cameBack(m) {
   ice = mesh.ice = m.ice; S.skew = m.now - Date.now(); Object.assign(S, { chat: m.chat, notes: m.notes, photos: m.photos, room: m.room || S.room });
   const here = new Map(m.people.map((p) => [p.id, p])); for (const id of [...S.people.keys()]) if (!here.has(id)) ON.leave({ id });
   for (const [id, p] of here) { if (S.people.has(id)) Object.assign(S.people.get(id), p); else ON.join({ person: p }); if (!mesh.live(id)) mesh.renew(id, S.id < id); }
-  if (JSON.stringify(m.screen) !== JSON.stringify(S.screen)) ON.screen(m); if (!shared) stageUp(); if (S.spot || m.spot) ON.spot(m); if (m.party?.type !== S.party?.type) ON.party(m); ON.media(m); ON.game(m);
+  if (JSON.stringify(m.screen) !== JSON.stringify(S.screen)) ON.screen(m); if (!shared) stageUp(); if (S.spot || m.spot) ON.spot(m); if (m.party?.type !== S.party?.type) ON.party(m); ON.media(m); ON.game(m); board.start(m.board);
   titled(); sync(); refresh('notes', 'chat', 'photos'); layout();
 }
 dressRoom();
@@ -904,7 +1004,7 @@ function titled() { const n = S.room.name || roomOf(code)?.name || roomName; $('
 const leave = () => goOut('You left the room. See you soon.');
 // out of the room for whatever reason: the call ends and nothing of it stays on the screen
 function goOut(why, ms) {
-  wantOut = true; clearTimeout(again); if (ws) ws.onmessage = ws.onclose = null; knocks.clear(); shut(); for (const l of ['#knocks', '#said', '#toasts']) $(l).replaceChildren(); stopShare(true); S.media = null; runMedia(); setParty(null); ws?.close(); mesh?.close(); S.id = null; for (const [k, t] of tiles) if (k !== 'me') { t.el.remove(); tiles.delete(k); ears.delete(k); }
+  wantOut = true; clearTimeout(again); if (ws) ws.onmessage = ws.onclose = null; knocks.clear(); shut(); for (const l of ['#knocks', '#said', '#toasts']) $(l).replaceChildren(); stopShare(true); S.media = null; runMedia(); setParty(null); ws?.close(); mesh?.close(); S.id = null; if (S.board) S.board.on = false; S.media = null; S.spot = null; S.raised = null; quietFor.clear(); for (const [k, t] of tiles) if (k !== 'me') { t.el.remove(); tiles.delete(k); ears.delete(k); }
   Object.assign(S, { screen: null, queue: [], game: null, spot: null, joined: 0, unread: 0 }); play.sync(); reader?.stop(); S.people.clear(); stageUp(); goDoor(); setTitle(); $('#doorGo').disabled = false; if (why) toast(why, null, ms);
 }
 $('#doorForm').onsubmit = async (e) => {
@@ -920,7 +1020,7 @@ const clock = () => { const d = new Date(); $('#day').textContent = d.toLocaleDa
 setInterval(clock, 1000); clock();
 fx.init($('#fx')); tab.init(() => { if ($('.pop')?.dataset.k === 'setup') shut(); toast('Tab controls are on.'); if (shared) link(); });
 (async () => {
-  try { const c = await fetch('/api/config').then((r) => r.json()); ice = c.ice; roomName = c.name; sp.init(c.spotify, () => refresh('music')); } catch {}
+  try { const c = await fetch('/api/config').then((r) => r.json()); ice = c.ice; roomName = c.name; sp.init(c.spotify, () => refresh('music', 'party')); } catch {}
   setTitle(roomName); $('#roomName').textContent = $('#doorTitle').textContent = roomName; $('#name').value = S.name;
   let who; for (let n = 0; !who; n++) { who = await fetch('/api/me').then((r) => (r.ok ? r.json() : null)).catch(() => null); if (!who) { if (!n) toast('Getting things ready. One moment.'); await new Promise((r) => setTimeout(r, 1500)); } } google = who.google; temp = who.temp;
   const said = new URLSearchParams(location.search).get('google'); if (said) history.replaceState(null, '', location.pathname + location.hash);

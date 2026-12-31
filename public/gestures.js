@@ -40,6 +40,7 @@ export class Reader {
     const sorted = [...this.base].sort((a, b) => a - b), rest = sorted[Math.floor(sorted.length * .6)] || .38, pout = turn < .3 && open < .09 && wide < rest * .8 && wide < .33;
     if (!pout) { this.base.push(wide); if (this.base.length > 60) this.base.shift(); }
     this.hold('kiss', pout && this.base.length > 6, t, 380);
+    this.hold('wow', turn < .35 && open > .24 && wide < rest * 1.12, t, 450);
   }
 
   readHands(hs, t) {
@@ -49,7 +50,17 @@ export class Reader {
     if (palm) { this.trail.push({ ...palm.c, t }); this.trail = this.trail.filter((p) => t - p.t < 420); const a = this.trail[0], b = palm.c, dx = b.x - a.x, dt = (t - a.t) / 1000; if (this.trail.length > 1 && dt > .04 && Math.abs(dx) > .3 && Math.abs(dx) / dt > 1.05 && Math.abs(dx) > Math.abs(b.y - a.y) * 1.3) { this.trail = []; return this.fire('slap', { dir: dx > 0 ? -1 : 1 }); } } else if (this.trail.length && t - this.trail.at(-1).t > 160) this.trail = [];
     const two = info.length === 2 && info[0].h, other = two && info[1].h;
     this.hold('heart', !!two && D(two[8], other[8]) < .075 && D(two[4], other[4]) < .085 && two[8].y < two[4].y - .05, t, 350);
+    // two open palms: apart and still is a hug, meeting quickly is a clap
+    const flat = (i) => i && i.f.filter(Boolean).length >= 3, gap = two && D(info[0].c, info[1].c) / Math.max(.05, (info[0].size + info[1].size) / 2);
+    if (two && flat(info[0]) && flat(info[1])) { if (gap > 1.7) this.wide = t; if (gap < 1.05 && t - (this.wide || 0) < 900) { this.wide = 0; this.fire('clap'); } }
+    this.hold('hug', two && flat(info[0]) && flat(info[1]) && gap > 2.2, t, 900);
     const one = info.find((i) => i.size > .07);
+    // a fist that suddenly grows is a punch towards the camera
+    const fist = one && !two && !one.f.some(Boolean) ? one : null; if (fist) { this.fists = [...(this.fists || []), { s: fist.size, t }].filter((q) => t - q.t < 480); const a = this.fists[0]; if (this.fists.length > 2 && fist.size > a.s * 1.42 && fist.size > .13) { this.fists = []; this.fire('punch'); } } else this.fists = [];
+    // one palm, upright and still
+    const still = palm && !two && palm.h[12].y < palm.h[0].y - palm.size && this.trail.length > 2 && this.trail.every((q) => Math.hypot(q.x - palm.c.x, q.y - palm.c.y) < .05); this.hold('raise', !!still && palm.f.every(Boolean), t, 1200);
+    this.hold('tomato', !!one && !two && !one.f.some(Boolean) && one.h[4].y > one.h[3].y + .02 && one.h[4].y > one.h[5].y + one.size * .5, t, 500);
+    this.hold('rock', !!one && !two && one.f[0] && !one.f[1] && !one.f[2] && one.f[3] && one.h[8].y < one.h[5].y, t, 500);
     this.hold('thumb', !!one && !two && !one.f.some(Boolean) && one.h[4].y < one.h[3].y - .02 && one.h[4].y < one.h[5].y - one.size * .5, t, 500);
     this.hold('peace', !!one && !two && one.f[0] && one.f[1] && !one.f[2] && !one.f[3] && D(one.h[8], one.h[12]) > one.size * .38 && one.h[8].y < one.h[5].y, t, 500);
   }

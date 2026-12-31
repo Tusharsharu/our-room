@@ -22,6 +22,7 @@ const same = (a, b) => typeof a === 'string' && a.length === b.length && crypto.
 // logged out everywhere, or a new password: open rooms of that account close too
 const acc = require('./accounts')({ secret: SECRET, dir: DATA, same, keyFor, kick: (id, req) => { for (const ws of wss.clients) if (ws.who === id) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'loggedout' })); ws.close(); } } });
 const uid = (n = 6) => crypto.randomBytes(n).toString('hex');
+const newBoard = () => ({ on: false, by: null, lock: false, bg: 'plain', page: 0, pages: [[]] });
 const str = (s, n) => (typeof s === 'string' ? s.trim().slice(0, n) : '');
 const num = (n, a, b) => (Number.isFinite(+n) ? Math.min(b, Math.max(a, +n)) : a);
 
@@ -111,7 +112,7 @@ function getRoom(code) {
   if (!r) {
     let saved = {};
     try { saved = JSON.parse(fs.readFileSync(path.join(DATA, code + '.json'), 'utf8')); } catch {}
-    r = { code, people: new Map(), waiting: new Map(), passes: new Set(), chat: saved.chat || [], notes: saved.notes || '', photos: saved.photos || [], name: saved.name || '', lay: saved.lay || null, pin: !!saved.pin, last: saved.last || null, cleared: saved.cleared || 0, screen: null, media: null, queue: [], party: null, game: null };
+    r = { code, people: new Map(), waiting: new Map(), passes: new Set(), chat: saved.chat || [], notes: saved.notes || '', photos: saved.photos || [], name: saved.name || '', lay: saved.lay || null, glow: !!saved.glow, spid: saved.spid || null, board: { ...newBoard(), ...saved.board, on: false }, pin: !!saved.pin, last: saved.last || null, cleared: saved.cleared || 0, screen: null, media: null, queue: [], party: null, game: null };
     if (r.pin) { r.queue = saved.queue || []; if (saved.media) r.media = { ...saved.media, playing: false, at: Date.now() }; }
     rooms.set(code, r);
   }
@@ -119,12 +120,12 @@ function getRoom(code) {
 }
 function save(r) {
   clearTimeout(r.saving);
-  r.saving = setTimeout(() => fs.writeFile(path.join(DATA, r.code + '.json'), JSON.stringify({ chat: r.chat, notes: r.notes, photos: r.photos, name: r.name, lay: r.lay, pin: r.pin, last: r.last, cleared: r.cleared, ...(r.pin && { queue: r.queue.filter((q) => q.kind === 'yt'), media: r.media?.kind === 'yt' ? { ...r.media, pos: posOf(r.media), playing: false } : r.kept || null }) }), () => {}), 800);
+  r.saving = setTimeout(() => fs.writeFile(path.join(DATA, r.code + '.json'), JSON.stringify({ chat: r.chat, notes: r.notes, photos: r.photos, name: r.name, lay: r.lay, glow: r.glow, spid: r.spid, board: r.board, pin: r.pin, last: r.last, cleared: r.cleared, ...(r.pin && { queue: r.queue.filter((q) => q.kind === 'yt'), media: r.media?.kind === 'yt' ? { ...r.media, pos: posOf(r.media), playing: false } : r.kept || null }) }), () => {}), 800);
 }
-const info = (r) => ({ name: r.name, pin: r.pin, last: r.last && { type: r.last.type, at: r.last.at }, cleared: r.cleared, lay: r.lay });
+const info = (r) => ({ name: r.name, pin: r.pin, last: r.last && { type: r.last.type, at: r.last.at }, cleared: r.cleared, lay: r.lay, glow: !!r.glow, star: r.people.has(r.star) ? r.star : null, spid: r.spid || null });
 // the game on the table is remembered, so a pinned room can carry on with it another day
 function note(r) { if (!games.keeps(r.game)) { if (r.game && !r.game.lobby && r.last?.type === r.game.type && r.game.state) r.last = null; return; } r.last = { type: r.game.type, state: JSON.parse(JSON.stringify(r.game.state)), names: r.game.seats.map((i, k) => r.people.get(i)?.name || (r.last?.type === r.game.type && r.last.names[k]) || null), at: Date.now() }; }
-function clear(r) { r.chat = []; r.notes = ''; r.photos = []; r.last = null; r.queue = []; r.media = null; r.game = null; r.cleared = Date.now(); all(r, { t: 'cleared', at: r.cleared }); pushMedia(r); pushGame(r); save(r); }
+function clear(r) { r.chat = []; r.notes = ''; r.photos = []; r.board = newBoard(); r.last = null; r.queue = []; r.media = null; r.game = null; r.cleared = Date.now(); all(r, { t: 'cleared', at: r.cleared }); pushMedia(r); pushGame(r); save(r); }
 const tell = (p, o) => p.ws.readyState === 1 && p.ws.send(JSON.stringify(o));
 const all = (r, o, not) => { for (const p of r.people.values()) if (p.id !== not) tell(p, o); };
 const card = (p) => ({ id: p.id, name: p.name, home: p.home, mic: p.mic, cam: p.cam, pic: p.pic, hue: p.hue });
@@ -136,7 +137,7 @@ function enter(r, p, back) {
   if (!back && r.people.size >= MAX_PEOPLE) { tell(p, { t: 'full' }); return p.ws.close(); }
   const pass = p.home || back ? null : uid(12); if (pass) r.passes.add(pass);
   if (!back) { r.people.set(p.id, p); p.room = r; p.in = true; games.came(r.game, p.id, p.uid); }
-  tell(p, { t: 'welcome', back: !!back, ice: iceNow(), id: p.id, home: p.home, pass, people: [...r.people.values()].filter((x) => x !== p).map(card), chat: r.chat, notes: r.notes, photos: r.photos, screen: r.screen, media: r.media, queue: r.queue, spot: r.spot || null, party: r.party, game: games.view(r.game, p.id) || null, room: info(r), now: Date.now() });
+  tell(p, { t: 'welcome', back: !!back, ice: iceNow(), id: p.id, home: p.home, pass, people: [...r.people.values()].filter((x) => x !== p).map(card), chat: r.chat, notes: r.notes, photos: r.photos, board: r.board, screen: r.screen, media: r.media, queue: r.queue, spot: r.spot || null, party: r.party, game: games.view(r.game, p.id) || null, room: info(r), now: Date.now() });
   if (back) return all(r, { t: 'state', id: p.id, mic: p.mic, cam: p.cam }, p.id);
   all(r, { t: 'join', person: card(p) }, p.id); if (r.game) pushGame(r);
   if (p.home) for (const w of r.waiting.values()) tell(p, { t: 'knock', id: w.id, name: w.name });
@@ -162,6 +163,7 @@ function leave(p) {
 const posOf = (m) => (m.playing ? m.pos + (Date.now() - m.at) / 1000 : m.pos);
 function play(r, item, mode) {
   r.media = { ...item, mode: mode || r.media?.mode || 'watch', playing: true, pos: 0, dur: 0, at: Date.now() };
+  if (r.media.mode === 'watch') shutBoard(r);
   if (r.media.mode === 'watch' && r.screen) { r.screen = null; all(r, { t: 'screen', screen: null }); }
   pushMedia(r);
 }
@@ -176,8 +178,40 @@ async function titleOf(r, item) {
 }
 
 /* ---------- what people can do ---------- */
+/* the whiteboard: every mark is one small item on a 1600 x 900 page */
+const boardInfo = (b) => ({ on: b.on, by: b.by, lock: b.lock, bg: b.bg, page: b.page, count: b.pages.length });
+function shutBoard(r) { if (r.board.on) { r.board.on = false; all(r, { t: 'board', do: 'info', info: boardInfo(r.board) }); } }
+const n1 = (v) => Math.round(num(v, -200, 1800) * 10) / 10;
+function mark(x) {
+  if (!x || !/^[\w-]{4,24}$/.test(x.id) || !['pen', 'glow', 'line', 'arrow', 'box', 'oval', 'text', 'pic'].includes(x.k)) return null;
+  const o = { id: x.id, k: x.k, c: /^#[0-9a-f]{6}$/.test(x.c) ? x.c : '#1b1e26', w: num(x.w, 1, 90), p: (Array.isArray(x.p) ? x.p : []).slice(0, 6000).map(n1) };
+  if (x.k === 'text') { o.s = str(x.s, 600); if (!o.s) return null; } if (x.k === 'pic') { if (typeof x.d !== 'string' || x.d.length > 700e3 || !/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(x.d)) return null; o.d = x.d; }
+  return o.p.length > 1 ? o : null;
+}
+const weigh = (b) => b.pages.reduce((n, g) => n + g.reduce((k, x) => k + 60 + x.p.length * 6 + (x.d?.length || 0), 0), 0);
+function board(r, p, m) {
+  const b = r.board, may = p.home || !b.lock || b.by === p.id, tellAll = (o, not) => all(r, { t: 'board', ...o }, not), news = () => tellAll({ do: 'info', info: boardInfo(b), who: p.id });
+  if (m.do === 'open') { if (b.lock && !p.home) return; b.on = true; b.by = p.id; b.at = Date.now(); return news(); }
+  if (m.do === 'close') { if (p.home || b.by === p.id) { b.on = false; news(); save(r); } return; }
+  if (m.do === 'lock') { if (p.home || b.by === p.id) { b.lock = !!m.lock; news(); } return; }
+  // a browser gives back what a restarted server forgot
+  if (m.do === 'give') { if (!p.home || !Array.isArray(m.items) || m.pg !== b.pages.length - (b.pages.length === 1 && !b.pages[0].length ? 1 : 0) || m.pg > 29) return; b.pages[m.pg] = m.items.slice(0, 4000).map(mark).filter(Boolean); if (m.bg) b.bg = str(m.bg, 8); tellAll({ do: 'page', pg: m.pg, items: b.pages[m.pg], info: boardInfo(b) }); return save(r); }
+  if (!may) return; const g = b.pages[m.pg ?? b.page]; if (!g) return;
+  if (m.do === 'draw') {
+    const old = g.find((x) => x.id === m.item?.id);
+    if (m.more) { if (!old || !Array.isArray(m.item.p) || old.p.length > 6000) return; const add = m.item.p.slice(0, 800).map(n1); old.p.push(...add); tellAll({ do: 'draw', more: true, pg: m.pg, item: { id: old.id, p: add }, end: !!m.end, by: p.id }, p.id); }
+    else { const x = mark(m.item); if (!x) return; if (old) Object.assign(old, x); else { if (g.length >= 4000 || weigh(b) > 8e6) return tell(p, { t: 'board', do: 'fullup', id: x.id }); g.push(x); } tellAll({ do: 'draw', pg: m.pg, item: x, end: !!m.end, by: p.id }, p.id); }
+    if (m.end) save(r); return;
+  }
+  if (m.do === 'erase') { const ids = new Set(Array.isArray(m.ids) ? m.ids.slice(0, 4000) : []); b.pages[m.pg ?? b.page] = g.filter((x) => !ids.has(x.id)); tellAll({ do: 'erase', pg: m.pg ?? b.page, ids: [...ids] }, p.id); return save(r); }
+  if (m.do === 'go') { b.page = Math.trunc(num(m.to, 0, b.pages.length - 1)); return news(); }
+  if (m.do === 'add') { if (b.pages.length >= 30) return; b.pages.splice(b.page + 1, 0, []); b.page++; tellAll({ do: 'all', board: b }); return save(r); }
+  if (m.do === 'drop') { if (b.pages.length > 1) b.pages.splice(b.page, 1); else b.pages[0] = []; b.page = Math.min(b.page, b.pages.length - 1); tellAll({ do: 'all', board: b }); return save(r); }
+  if (m.do === 'bg' && ['plain', 'grid', 'lines', 'dark'].includes(m.bg)) { b.bg = m.bg; news(); save(r); }
+}
 const PLAYER = ['toggle', 'skip', 'seek', 'next', 'cc', 'rate'];
 const DO = {
+  board,
   signal(r, p, m) { const to = r.people.get(m.to); if (to) tell(to, { t: 'signal', from: p.id, data: m.data }); },
   state(r, p, m) { p.mic = !!m.mic; p.cam = !!m.cam; all(r, { t: 'state', id: p.id, mic: p.mic, cam: p.cam }, p.id); },
   admit(r, p, m) {
@@ -185,7 +219,10 @@ const DO = {
     r.waiting.delete(w.id); all(r, { t: 'unknock', id: w.id });
     if (m.ok) enter(r, w); else { tell(w, { t: 'denied' }); w.ws.close(); }
   },
-  remove(r, p, m) { const x = r.people.get(m.id); if (x && p.home && !x.home) { r.passes.clear(); tell(x, { t: 'denied' }); leave(x); x.ws.close(); } },
+  remove(r, p, m) { const x = r.people.get(m.id); if (x && p.home && x !== p) { if (!x.home) r.passes.clear(); tell(x, { t: 'denied' }); leave(x); x.ws.close(); } },
+  // the host quietens a microphone; only its owner can turn it on again
+  quiet(r, p, m) { const x = r.people.get(m.id); if (x && p.home && x !== p) tell(x, { t: 'quiet', by: p.name }); },
+  star(r, p, m) { if (!p.home) return; r.star = r.people.has(m.id) ? m.id : null; all(r, { t: 'room', room: info(r) }); },
   chat(r, p, m) { const text = str(m.text, 1000); if (!text) return; const c = { id: uid(4), by: p.id, name: p.name, text, at: Date.now() }; r.chat = [...r.chat, c].slice(-200); all(r, { t: 'chat', msg: c }); save(r); },
   notes(r, p, m) { if (typeof m.text !== 'string') return; r.notes = m.text.slice(0, 20000); all(r, { t: 'notes', text: r.notes }, p.id); save(r); },
   photo(r, p, m) {
@@ -209,11 +246,11 @@ const DO = {
     if (m.at && r.lay) return; r.lay = { f: m.f, s: m.s, at: m.at ? Math.min(+m.at || 1, Date.now()) : Date.now() };
     all(r, { t: 'room', room: info(r), by: m.at ? null : p.id }); save(r);
   },
-  room(r, p, m) { if (!p.home) return; if (typeof m.name === 'string') r.name = str(m.name, 30); if (typeof m.pin === 'boolean') r.pin = m.pin; all(r, { t: 'room', room: info(r) }); save(r); },
+  room(r, p, m) { if (!p.home) return; if (typeof m.name === 'string') r.name = str(m.name, 30); if (typeof m.pin === 'boolean') r.pin = m.pin; if (typeof m.glow === 'boolean') r.glow = m.glow; if (typeof m.spid === 'string' && /^([0-9a-f]{32})?$/.test(m.spid)) r.spid = m.spid || null; all(r, { t: 'room', room: info(r) }); save(r); },
   clear(r, p) { if (p.home) clear(r); },
   // the account has a new name, picture or colour
   async rename(r, p) { const u = await acc.load(p.uid).catch(() => null); if (!u || !p.in) return; p.name = u.name; p.pic = u.pic || null; p.hue = u.hue; all(r, { t: 'named', id: p.id, name: p.name, pic: p.pic, hue: p.hue }); },
-  gesture(r, p, m) { if (['slap', 'kiss', 'heart', 'thumb', 'peace'].includes(m.kind)) all(r, { t: 'gesture', kind: m.kind, id: p.id, to: r.people.has(m.to) ? m.to : null, dir: m.dir < 0 ? -1 : 1 }); },
+  gesture(r, p, m) { if (['slap', 'kiss', 'heart', 'thumb', 'peace', 'punch', 'tomato', 'hug', 'flowers', 'clap', 'rock', 'wow', 'laugh', 'sleepy', 'raise'].includes(m.kind)) all(r, { t: 'gesture', kind: m.kind, id: p.id, to: r.people.has(m.to) ? m.to : null, dir: m.dir < 0 ? -1 : 1 }); },
   rt(r, p, m) { all(r, { t: 'rt', from: p.id, d: m.d }, p.id); },
   spot(r, p, m) {
     const x = m.s; if (!x) { if (r.spot?.by === p.id) { r.spot = null; all(r, { t: 'spot', spot: null }); } return; }
@@ -225,7 +262,7 @@ const DO = {
   react(r, p, m) { if (['heart', 'star', 'party', 'wow'].includes(m.kind)) all(r, { t: 'react', kind: m.kind, id: p.id }); },
 
   screen(r, p, m) {
-    if (m.on) { r.screen = { by: p.id, control: !!m.control }; if (r.media?.mode === 'watch' && r.media.playing) { r.media.pos = posOf(r.media); r.media.playing = false; pushMedia(r); } }
+    if (m.on) { if (!r.screen) shutBoard(r); r.screen = { by: p.id, control: !!m.control }; if (r.media?.mode === 'watch' && r.media.playing) { r.media.pos = posOf(r.media); r.media.playing = false; pushMedia(r); } }
     else if (r.screen?.by === p.id) r.screen = null; else return;
     all(r, { t: 'screen', screen: r.screen });
   },
@@ -264,7 +301,7 @@ const DO = {
   party(r, p, m) {
     if (m.do === 'start' && ['birthday', 'appreciation', 'anniversary', 'dance'].includes(m.type)) r.party = { id: uid(4), type: m.type, who: str(m.who, 40), msg: str(m.msg, 120), by: p.name, at: Date.now(), candles: [1, 1, 1, 1, 1], notes: [] };
     else if (!r.party) return;
-    else if (m.do === 'stop') r.party = null;
+    else if (m.do === 'stop') { const was = r.party.type; r.party = null; if (was === 'dance' && r.media?.mode === 'music') { r.media = null; r.queue = []; pushMedia(r); } }
     else if (m.do === 'blow') { const lit = r.party.candles.map((c, i) => (c ? i : -1)).filter((i) => i >= 0); const i = lit.includes(m.i) ? m.i : lit[0]; if (i === undefined) return; r.party.candles[i] = 0; }
     else if (m.do === 'light') r.party.candles = [1, 1, 1, 1, 1];
     else if (m.do === 'note') { const text = str(m.text, 160); if (!text) return; r.party.notes = [...r.party.notes, { id: uid(4), name: p.name, text }].slice(-40); }

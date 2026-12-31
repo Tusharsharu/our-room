@@ -17,6 +17,8 @@ const SHAPE = {
     cx.fillStyle = 'rgba(70,0,18,.75)'; cx.beginPath(); cx.moveTo(-s * .82, 0); cx.quadraticCurveTo(-s * .3, -s * .14, 0, -s * .03); cx.quadraticCurveTo(s * .3, -s * .14, s * .82, 0); cx.quadraticCurveTo(0, s * .2, -s * .82, 0); cx.fill();
     cx.fillStyle = 'rgba(255,255,255,.4)'; cx.beginPath(); cx.ellipse(-s * .22, s * .33, s * .26, s * .06, -.1, 0, 7); cx.fill();
   },
+  petal(p) { cx.scale(1, .35 + .65 * Math.abs(Math.cos(p.flip * .6))); cx.beginPath(); cx.moveTo(0, -p.s * .6); cx.bezierCurveTo(p.s * .6, -p.s * .5, p.s * .5, p.s * .4, 0, p.s * .6); cx.bezierCurveTo(-p.s * .5, p.s * .4, -p.s * .6, -p.s * .5, 0, -p.s * .6); cx.fill(); },
+  bloom(p) { for (let i = 0; i < 5; i++) { const a = i * 1.2566; cx.beginPath(); cx.ellipse(Math.cos(a) * p.s * .42, Math.sin(a) * p.s * .42, p.s * .4, p.s * .27, a, 0, 7); cx.fill(); } cx.fillStyle = '#ffd45e'; cx.beginPath(); cx.arc(0, 0, p.s * .24, 0, 7); cx.fill(); },
   spark(p) { const s = p.s * (.55 + .45 * Math.sin(p.flip * 1.3)); cx.beginPath(); for (let i = 0; i < 8; i++) { const r = i % 2 ? s * .13 : s, a = i * Math.PI / 4; cx.lineTo(Math.cos(a) * r, Math.sin(a) * r); } cx.closePath(); cx.fill(); }
 };
 function add(o) { if (parts.length < 900) parts.push({ rot: R(0, 6), vr: R(-3, 3), flip: R(0, 6), vf: R(3, 9), g: 420, drag: .985, life: 6, age: 0, ...o }); if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
@@ -96,6 +98,19 @@ function noise(len, f, gain, sweep = 1) {
 }
 export const smackHand = () => { noise(.16, 1700, 2.6, .5); noise(.09, 420, 2); };
 export const smack = () => { noise(.09, 900, .9, 3.2); setTimeout(() => note(880, 0, .07, .07, 'sine'), 45); };
+export const thud = () => { noise(.12, 240, 3, .5); note(95, 0, .16, .5, 'sine'); }, splat = () => { noise(.2, 520, 2.4, .35); noise(.08, 1500, 1); };
+export const claps = () => { for (let i = 0; i < 16; i++) setTimeout(() => noise(.05 + Math.random() * .03, 1100 + Math.random() * 900, .7 + Math.random() * .6, .7), i * 85 + Math.random() * 50); };
+export const riff = () => { for (const [m, t] of [[40, 0], [47, 0], [52, 0], [43, .22], [50, .22], [55, .22], [45, .44], [52, .44], [57, .44]]) note(hz(m), t, .5, .16, 'sawtooth'); };
+// flowers and petals fall over one picture
+export function flowers(b) {
+  chimeUp(); if (calm.matches) return; const c = ['#ff9ebb', '#ffc4d6', '#f7709b', '#fff0f5', '#d9a7ff'];
+  for (let i = 0; i < 54; i++) setTimeout(() => add({ kind: Math.random() < .35 ? 'bloom' : 'petal', c: one(c), x: b.left + Math.random() * b.width, y: b.top - 10 + Math.random() * b.height * .2, vx: R(-16, 16), vy: R(40, 110), g: 16, drag: 1, s: R(12, 24), life: R(2.6, 4), sway: R(16, 44) }), i * 34);
+}
+const chimeUp = () => [72, 76, 79, 84].forEach((m, i) => note(hz(m), i * .08, .5, .12, 'sine'));
+// big playful words that jump out of a face
+export function words(l, x, y, w) {
+  const box = document.getElementById('float'); l.forEach((t, i) => { const e = document.createElement('b'); e.className = 'wordy'; e.textContent = t; e.style.cssText = `left:${x + (i - (l.length - 1) / 2) * w * .17}px;top:${y - i * 16}px;font-size:${Math.max(26, Math.min(84, w * .13)) * (1 + i * .12)}px;animation-delay:${i * .17}s;--r:${R(-14, 14)}deg`; box.append(e); setTimeout(() => e.remove(), 2400 + i * 170); if (!calm.matches) setTimeout(() => note(420 + i * 90, 0, .09, .14, 'sine'), i * 170); });
+}
 export const hit = (v = 1, f = 900) => noise(.07, f, v, .6);
 export const tone = note;
 export const colors = PAL;

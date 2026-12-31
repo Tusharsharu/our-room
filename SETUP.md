@@ -112,7 +112,7 @@ YouTube aur tab share bina iske bhi chalte hain. Spotify ke liye:
 1. https://developer.spotify.com/dashboard pe login karo aur **Create app** dabao. App banane wale ka Spotify **Premium** hona chahiye.
 2. **Redirect URIs** mein ye do daalo: `https://TUMHARA-NAAM.onrender.com/spotify.html` aur `http://127.0.0.1:3000/spotify.html`. **Web API** chuno.
 3. App ke **User Management** mein dono ke Spotify email jodo (max 5 log).
-4. **Client ID** copy karke Render ke **Environment** mein `SPOTIFY_CLIENT_ID` naam se daalo.
+4. **Client ID** copy karke room mein **More > Music > Spotify > Set up** mein paste karo (Client secret nahi). Saare rooms ke liye ek saath chahiye toh Render ke **Environment** mein `SPOTIFY_CLIENT_ID` naam se daal do.
 5. Room mein **More > Music > Connect Spotify**. Dono apne apne account se connect karo, aur Spotify app laptop pe khuli rakho.
 
 Laptop pe test karna ho toh `SPOTIFY_CLIENT_ID=tumhari_id npm start` chalao aur `http://127.0.0.1:3000` kholo (localhost nahi).

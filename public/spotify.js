@@ -4,6 +4,7 @@ const K = 'room.spotify', load = () => { try { return JSON.parse(localStorage.ge
 const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const back = () => location.origin + '/spotify.html';
 export function init(client, changed) { id = client; onChange = changed; token = load(); addEventListener('storage', (e) => { if (e.key === K) { token = load(); onChange(); } }); }
+export function use(client) { if (!client || client === id) return; id = client; onChange(); }
 export const possible = () => !!id;
 export const connected = () => !!token;
 export const signOut = () => save(null);

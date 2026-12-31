@@ -80,6 +80,8 @@ const server = http.createServer((req, res) => {
   // erasing a room needs its private key
   if (url.pathname === '/api/erase' && req.method === 'POST') { let b = ''; req.on('data', (d) => { b += d; if (b.length > 500) req.destroy(); }); return req.on('end', () => { let m; try { m = JSON.parse(b); } catch { return json({ error: 'Bad request' }, 400); } if (!CODE.test(m?.code) || !same(m.key, keyFor(m.code))) return json({ error: 'Not your room' }, 403); const r = getRoom(m.code); r.name = ''; r.pin = false; clear(r); all(r, { t: 'room', room: info(r) }); if (!r.people.size) rooms.delete(m.code); json({ ok: true }); }); }
   if (url.pathname === '/healthz') return send(200, 'text/plain', 'ok');
+  // a page that is closing says so here too, as its other line may already be cut
+  if (url.pathname === '/api/bye' && req.method === 'POST') { let b = ''; req.on('data', (d) => { b += d; if (b.length > 100) req.destroy(); }); return req.on('end', () => { if (/^[\w-]{16,40}$/.test(b)) for (const r of rooms.values()) for (const x of [...r.people.values(), ...r.waiting.values()]) if (x.sid === b) byeFor(x); res.writeHead(204).end(); }); }
   if (url.pathname === '/api/config') return json({ ice: STUN, relay: iceNow().length > 1, name: process.env.APP_NAME || 'Our Room', spotify: process.env.SPOTIFY_CLIENT_ID || null });
   if (url.pathname === '/our-room-remote.zip') { const z = remoteZip(req); return z ? send(200, 'application/zip', z) : send(400, 'text/plain', 'Bad address'); }
   if (url.pathname === '/api/open') { const c = url.searchParams.get('code') || '', r = CODE.test(c) && rooms.get(c); return json({ open: !!r && [...r.people.values()].some((x) => x.home) }); }
@@ -220,6 +222,8 @@ const DO = {
     if (m.ok) enter(r, w); else { tell(w, { t: 'denied' }); w.ws.close(); }
   },
   remove(r, p, m) { const x = r.people.get(m.id); if (x && p.home && x !== p) { if (!x.home) r.passes.clear(); tell(x, { t: 'denied' }); leave(x); x.ws.close(); } },
+  // someone's direct call to x just ended or came back. If x is not talking to the server either, x has left
+  link(r, p, m) { const x = r.people.get(m.id); if (!x || x === p) return; if (m.on) { x.dead = 0; return; } x.dead = Date.now(); if (x.off) byeFor(x); },
   // the host quietens a microphone; only its owner can turn it on again
   quiet(r, p, m) { const x = r.people.get(m.id); if (x && p.home && x !== p) tell(x, { t: 'quiet', by: p.name }); },
   star(r, p, m) { if (!p.home) return; r.star = r.people.has(m.id) ? m.id : null; all(r, { t: 'room', room: info(r) }); },
@@ -323,16 +327,19 @@ const DO = {
 setInterval(() => { for (const r of rooms.values()) if (r.game && r.people.size && games.tick(r.game, ids(r))) pushGame(r); }, 100).unref();
 
 /* ---------- connections ---------- */
-const HOLD = 45e3;
+// A place is only held for someone whose network blinked. Leaving, closing the page, or a call that ended on everyone else's side frees it at once
+const HOLD = 45e3, SILENT = 12e3, byeFor = (p) => { leave(p); p.in = false; };
+setInterval(() => { for (const r of rooms.values()) for (const x of [...r.people.values()]) if (x.dead && Date.now() - x.seen > SILENT) byeFor(x); }, 3e3).unref();
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1e6 });
 wss.on('connection', (ws, req) => {
   let p = { id: uid(), ws, mic: true, cam: true, budget: 200 };
   ws.alive = 2; ws.on('pong', () => (ws.alive = 2)); ws.on('error', () => {});
   const hello = setTimeout(() => ws.close(), 10e3);
   ws.on('message', async (raw) => {
-    if (--p.budget < 0) return;
+    p.seen = Date.now(); if (--p.budget < 0) return;
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (!m || typeof m !== 'object') return;
+    if (m.t === 'bye') { byeFor(p); return ws.close(); }
     if (m.t === 'time') return tell(p, { t: 'time', a: m.a, now: Date.now() });
     if (p.in) { if (Object.hasOwn(DO, m.t)) try { DO[m.t](p.room, p, m); } catch (e) { console.error(m.t, e.message); } return; }
     if (m.t !== 'hello' || p.room || p.busy || !CODE.test(m.code)) return;
@@ -344,7 +351,7 @@ wss.on('connection', (ws, req) => {
     // one account has one place in a room. The same page after a network blink, a refresh, or another device takes that place over,
     // so nobody sees the same name twice; a page that was replaced is told and steps out
     p.sid = str(m.sid, 40); const same1 = (x) => x.uid === p.uid, was = [...r.people.values()].find(same1);
-    if (was) { const dead = was.ws, moved = was.sid !== p.sid; clearTimeout(was.gone); if (moved) { tell(was, { t: 'elsewhere' }); dead.close(); hush(r, was); } else dead.terminate(); Object.assign(was, { ws, sid: p.sid, mic: p.mic, cam: p.cam, budget: 200, home: p.home || was.home }); p = was; return enter(r, p, true); }
+    if (was) { const dead = was.ws, moved = was.sid !== p.sid; clearTimeout(was.gone); if (moved) { tell(was, { t: 'elsewhere' }); dead.close(); hush(r, was); } else dead.terminate(); Object.assign(was, { ws, off: false, dead: 0, seen: Date.now(), sid: p.sid, mic: p.mic, cam: p.cam, budget: 200, home: p.home || was.home }); p = was; return enter(r, p, true); }
     for (const x of [...r.waiting.values()].filter(same1)) { leave(x); if (x.sid !== p.sid) tell(x, { t: 'elsewhere' }); x.ws.close(); }
     if (p.home || r.passes.has(m.pass)) return enter(r, p);
     if (r.waiting.size >= 10) { tell(p, { t: 'full' }); return ws.close(); }
@@ -352,7 +359,7 @@ wss.on('connection', (ws, req) => {
     for (const x of r.people.values()) if (x.home) tell(x, { t: 'knock', id: p.id, name: p.name });
   });
   // closing the page says goodbye; a network that only blinked does not, so that place is held for a while
-  ws.on('close', (why) => { clearTimeout(hello); clearInterval(fill); if (p.ws !== ws) return; if ((why === 1006 || why === 4000) && p.in) { clearTimeout(p.gone); p.gone = setTimeout(() => leave(p), HOLD); } else leave(p); });
+  ws.on('close', (why) => { clearTimeout(hello); clearInterval(fill); if (p.ws !== ws) return; if ((why === 1006 || why === 4000) && p.in) { clearTimeout(p.gone); if (p.dead && Date.now() - p.dead < 8e3) return byeFor(p); p.off = true; p.gone = setTimeout(() => leave(p), HOLD); } else leave(p); });
   const fill = setInterval(() => (p.budget = Math.min(300, p.budget + 100)), 1000);
 });
 setInterval(() => { for (const ws of wss.clients) { if (ws.alive-- <= 0) { ws.terminate(); continue; } ws.ping(); } }, 20e3).unref();

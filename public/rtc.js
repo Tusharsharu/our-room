@@ -33,6 +33,7 @@ export class Mesh {
     this.peers.set(id, p);
     // a quick side lane for game moves; losing one is fine, the next is already on its way
     p.dc = pc.createDataChannel('g', { negotiated: true, id: 5, ordered: false, maxRetransmits: 0 }); p.dc.onmessage = (e) => { try { this.onData(id, JSON.parse(e.data)); } catch {} };
+    p.dc.onclose = () => { if (this.peers.get(id) === p) this.onLink?.(id, 'closed'); }; // the other page let go of the call
     pc.onicecandidate = (e) => e.candidate && this.send(id, { ice: e.candidate });
     pc.ontrack = (e) => {
       const lane = pc.getTransceivers().indexOf(e.transceiver); if (lane < 0) return;
@@ -88,7 +89,7 @@ export class Mesh {
   // returns the people it could not reach directly
   say(o) { const s = JSON.stringify(o); let miss = 0; for (const p of this.peers.values()) if (p.dc?.readyState === 'open') { if (p.dc.bufferedAmount < 60e3) p.dc.send(s); } else miss++; return miss; }
 
-  drop(id) { const p = this.peers.get(id); if (p) { p.pc.onconnectionstatechange = null; p.pc.close(); this.peers.delete(id); } }
+  drop(id) { const p = this.peers.get(id); if (p) { p.pc.onconnectionstatechange = p.dc.onclose = null; this.peers.delete(id); p.pc.close(); } }
   close() { clearInterval(this.timer); for (const id of [...this.peers.keys()]) this.drop(id); }
 
   setSaver(on) { this.saver = on; this.tune(); }

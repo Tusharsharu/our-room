@@ -84,7 +84,8 @@ export class Camera {
     // a slow laptop gets fewer frames instead of a growing queue of them
     if (this.fence) { if (gl.clientWaitSync(this.fence, 0, 0) === gl.TIMEOUT_EXPIRED) return; gl.deleteSync(this.fence); this.fence = null; const took = t0 - this.began; this.rest = took > 70 ? t0 + took : 0; }
     if (t0 < this.rest) return; this.began = t0; this.n++;
-    const W = 1280, H = 720, k = Math.max(W / v.videoWidth, H / v.videoHeight), w = v.videoWidth * k, h = v.videoHeight * k, f = this.frame;
+    const W = 1280, H = 720, up1 = v.videoHeight > v.videoWidth, k = Math[up1 ? 'min' : 'max'](W / v.videoWidth, H / v.videoHeight), w = v.videoWidth * k, h = v.videoHeight * k, f = this.frame;
+    if (up1) { f.fillStyle = '#141a28'; f.fillRect(0, 0, W, H); } // a phone held upright: all of it, not a slice
     f.drawImage(v, (W - w) / 2, (H - h) / 2, w, h);
     const up = (i, src) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, this.tex[i]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); };
     up(0, f.canvas);

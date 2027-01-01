@@ -150,63 +150,103 @@ const put = (el, b, on = true) => {
   if (was && b.every((v, i) => Math.abs(v - was[i]) < .1)) return;
   const live = seen && was ? el.getBoundingClientRect() : null, a = $('#area').getBoundingClientRect();
   Object.assign(el.style, { left: b[0] + 'px', top: b[1] + 'px', width: b[2] + 'px', height: b[3] + 'px' }); el._b = b;
-  if (!live || !on || still.matches || !live.width) return;
-  el._fly?.cancel(); el._fly = el.animate([{ transform: `translate(${live.left - a.left - b[0]}px,${live.top - a.top - b[1]}px) scale(${live.width / b[2]},${live.height / b[3]})` }, { transform: 'none' }], { duration: 560, easing: 'cubic-bezier(.2,.85,.2,1)' });
+  el._fly?.cancel(); if (!live || !on || still.matches || !live.width || performance.now() < turned) return;
+  el._fly = el.animate([{ transform: `translate(${live.left - a.left - b[0]}px,${live.top - a.top - b[1]}px) scale(${live.width / b[2]},${live.height / b[3]})` }, { transform: 'none' }], { duration: 560, easing: 'cubic-bezier(.2,.85,.2,1)' });
 };
 // the newest choice counts: the one made for the whole room, or your own made after it
 const lay = () => { const m = S.ui.lay, r = S.room.lay; return m && m.at > (r?.at || 0) ? m : r || { f: 'beside', s: 'm', at: 0 }; };
 const SIZE = { s: 170, m: 236, l: 320 };
+// like fit, but the pictures may grow taller than 16:9 so a phone or an upright tablet is used in full
+function fill(n, x, y, w, hh, lo = .9) {
+  if (!n) return [];
+  let best = null;
+  for (let c = 1; c <= n; c++) { const r = Math.ceil(n / c), cw = (w - GAP * (c - 1)) / c, ch = (hh - GAP * (r - 1)) / r, ar = Math.min(AR, Math.max(lo, cw / ch)), tw = Math.max(1, Math.min(cw, ch * ar)), th = tw / ar; if (!best || tw * th > best.tw * best.th) best = { tw, th, c }; }
+  const { tw, th, c } = best, rows = Math.ceil(n / c), top = y + (hh - rows * th - GAP * (rows - 1)) / 2;
+  return Array.from({ length: n }, (_, i) => { const q = Math.floor(i / c), k = q === rows - 1 ? n - q * c : c; return [x + (w - k * tw - GAP * (k - 1)) / 2 + (i % c) * (tw + GAP), top + q * (th + GAP), tw, th]; });
+}
+/* what kind of screen this is right now: upright, or lying down and low like a phone on its side */
+const form0 = { tall: false, short: false, phone: false, w: 0 };
+let turned = 0;
+const keysOut = () => document.activeElement?.matches?.('input:not([type=range]),textarea');
+function measure() {
+  const w = innerWidth, hh = innerHeight; if (Math.abs(w - form0.w) > 60 && form0.w) turned = performance.now() + 900; if (!(keysOut() && w === form0.w)) { form0.tall = hh > w * 1.05; form0.short = !form0.tall && hh <= 520; form0.phone = form0.short || form0.tall && w < 600; } form0.w = w; // a keyboard coming up does not turn the phone
+  for (const k of ['tall', 'short', 'phone']) root.toggleAttribute('data-' + k, form0[k]);
+  // the keyboard of a phone lies over the page: everything moves into what is left above it
+  const v = window.visualViewport, kb = v ? hh - v.height - v.offsetTop : 0, on = !!v && v.scale < 1.05 && hh - v.height > 90 && keysOut() && !!document.activeElement.closest('#panel');
+  if (on !== root.hasAttribute('data-typing')) setTimeout(() => { const l = $('.msgs'); if (l) l.scrollTop = 1e6; }, 80);
+  root.toggleAttribute('data-typing', on); if (on) { root.style.setProperty('--kb', Math.max(0, kb) + 'px'); root.style.setProperty('--vt', v.offsetTop + 'px'); }
+}
+// a phone held upright sends an upright picture: in a wide place show all of it instead of only the nose
+const whole = (t) => { const v = t.el.querySelector('video'), b = t.el._b; if (v && b) v.style.objectFit = v.videoWidth && b[2] / b[3] > 2 * v.videoWidth / v.videoHeight ? 'contain' : ''; };
 export function layout() {
-  const view = root.dataset.view, drawing = view === 'room' && board.showing(), playing = view === 'room' && !drawing && play.showing(), watching = view === 'room' && !playing && (drawing || S.screen || S.media?.mode === 'watch'), small0 = innerWidth < 760, big = (watching || playing) && !small0;
+  measure(); const { tall, short, phone } = form0;
+  const view = root.dataset.view, drawing = view === 'room' && board.showing(), playing = view === 'room' && !drawing && play.showing(), watching = view === 'room' && !playing && (drawing || S.screen || S.media?.mode === 'watch'), big = (watching || playing) && !tall;
   root.toggleAttribute('data-theatre', big); root.toggleAttribute('data-gaming', !!playing); root.toggleAttribute('data-film', big && !playing);
-  const A = $('#area'), W = A.clientWidth, H = A.clientHeight, small = W < 760;
+  const A = $('#area'), W = A.clientWidth, H = A.clientHeight, small = innerWidth <= 760;
   const list = [...(view === 'room' ? [...tiles.values()].filter((t) => t.id !== 'me') : []), tiles.get('me')].filter(Boolean), n = list.length;
   // whoever is pinned comes first and gets the big place
   const who = S.pin === undefined ? S.room.star : S.pin, pinned = view === 'room' && list.findIndex((t) => t.id === (who === S.id ? 'me' : who)); if (pinned > 0) list.unshift(...list.splice(pinned, 1)); const isPin = pinned !== false && pinned >= 0;
   const st = $('#stage'), sp_ = $('#strip'), pn = $('#panel'), gb = $('#gameBox'), song = view === 'room' && S.media?.mode === 'music' && (drawing || !watching), open = view === 'room' && S.panel, ar = drawing ? AR : S.screen || S.media?.kind === 'file' ? S.ar || AR : AR;
-  let T = [], stage = null, strip = null, panel = null, game = null, pip = false, hidden = false, dock = 0, ghost = false;
-  if (view === 'door') {
+  let T = [], stage = null, strip = null, panel = null, game = null, pip = false, hidden = false, dock = 0, ghost = false, sheet = null;
+  if (view === 'door' && short) {
+    const w = Math.min(W * .56, H * AR), dw = Math.min(300, W - w - 16), x = (W - w - 16 - dw) / 2; T = [[x, (H - w / AR) / 2, w, w / AR]]; Object.assign($('#door').style, { top: A.offsetTop + H / 2 + 'px', left: A.offsetLeft + x + w + 16 + 'px', width: dw + 'px' });
+  } else if (view === 'door') {
     const w = Math.min(620, W, (H - 110) * AR), y = Math.max(0, (H - w / AR - 100) / 2); T = [[(W - w) / 2, y, w, w / AR]];
-    Object.assign($('#door').style, { top: A.offsetTop + y + w / AR + 14 + 'px', width: w + 'px' });
+    Object.assign($('#door').style, { left: '', top: A.offsetTop + y + w / AR + 14 + 'px', width: w + 'px' });
+  } else if (short && open && root.hasAttribute('data-typing')) {
+    T = list.map(() => [0, 0, 1, 1]); hidden = true; panel = [0, 0, W, H]; if (watching && !drawing) { stage = [0, 0, W, H]; ghost = true; }
+  } else if (drawing && short) {
+    // phone on its side: the page on the left, its tools in the space beside it
+    const w = Math.min(H * AR, W - 232); stage = [0, 0, W, H]; sheet = [0, (H - w / AR) / 2, w, w / AR]; T = list.map(() => [0, 0, 1, 1]); hidden = true; if (open) { panel = [W - Math.max(300, W * .42), 0, Math.max(300, W * .42), H]; }
   } else if (big) {
-    const L = lay(), left = L.f === 'left', f = left || playing && ['top', 'under'].includes(L.f) ? 'beside' : L.f;
+    const L = lay(), left = L.f === 'left', f = L.f === 'hide' ? 'hide' : short && open ? 'over' : left || playing && ['top', 'under'].includes(L.f) ? 'beside' : L.f;
     if (f === 'top' || f === 'under') {
       // faces in a row above, the picture below them, buttons at the bottom like in a normal call
       const pw = open ? Math.min(400, W * .34) : 0, w0 = W - (pw ? pw + GAP : 0), th = Math.min(H * { s: .17, m: .24, l: .31 }[L.s], (w0 - GAP * (n - 1)) / n / AR), tw = th * AR, room = H - th - GAP, w = Math.min(w0, room * ar), hh = w / ar, all = th + GAP + hh, y0 = (H - all) / 2, x0 = (w0 - n * tw - (n - 1) * GAP) / 2;
       T = list.map((_, i) => [x0 + i * (tw + GAP), f === 'top' ? y0 : y0 + hh + GAP, tw, th]); stage = [(w0 - w) / 2, f === 'top' ? y0 + th + GAP : y0, w, hh]; if (open) panel = [w0 + GAP, 0, pw, H]; const sH = S.screen && !S.player?.dur ? 62 : 84; strip = [stage[0], stage[1] + hh - sH, w, sH];
     } else {
-    const want = open ? 336 : f === 'beside' ? SIZE[L.s] : 0;
+    const want = open ? (short ? Math.max(270, W * .4) : 336) : f === 'beside' ? Math.min(SIZE[L.s], short ? W * (playing ? .17 : .26) : 999) : 0;
     let w = W - (want ? want + GAP : 0), hh = H; if (!playing) { w = Math.min(w, H * ar); hh = w / ar; }
     const sw = want ? Math.min(W - w - GAP, open ? 460 : 420) : 0, x = playing ? 0 : (W - w - (want ? GAP + sw : 0)) / 2, y = (H - hh) / 2, box = [x, y, w, hh];
     if (playing) game = box; else stage = box;
     const sx = x + w + GAP;
     // with faces beside the picture, the buttons live under them and never cover it
     if (playing && sw >= 226 && H > 420) dock = 122; root.style.setProperty('--dx', A.offsetLeft + (left ? 0 : sx) + 'px'); root.style.setProperty('--dw', sw + 'px');
-    if (open) { const cols = n > 1 ? 2 : 1, tw = f === 'hide' ? 0 : cols === 1 ? Math.min(sw, 260) : (sw - GAP) / 2, th = tw / AR, rows = Math.ceil(n / cols), y0 = 0, used = y0 + (f === 'hide' ? 0 : rows * (th + GAP)); T = list.map((_, i) => [sx + (cols === 1 ? (sw - tw) / 2 : (i % 2) * (tw + GAP)), y0 + Math.floor(i / 2) * (th + GAP), Math.max(1, tw), Math.max(1, th)]); panel = [sx, used, sw, H - used - dock]; hidden = f === 'hide'; }
+    if (open && short) { panel = [sx, 0, sw, H]; const tw = Math.min(104, w * .24), th = tw / AR; T = list.map((_, i) => [x + 8 + i * (tw + 6), y + 8, tw, th]); hidden = f === 'hide'; pip = true; }
+    else if (open) { const cols = n > 1 ? 2 : 1, tw = f === 'hide' ? 0 : cols === 1 ? Math.min(sw, 260) : (sw - GAP) / 2, th = tw / AR, rows = Math.ceil(n / cols), y0 = 0, used = y0 + (f === 'hide' ? 0 : rows * (th + GAP)); T = list.map((_, i) => [sx + (cols === 1 ? (sw - tw) / 2 : (i % 2) * (tw + GAP)), y0 + Math.floor(i / 2) * (th + GAP), Math.max(1, tw), Math.max(1, th)]); panel = [sx, used, sw, H - used - dock]; hidden = f === 'hide'; }
     else if (f === 'beside') T = fit(n, sx, 0, sw, H - dock);
-    else { const tw = SIZE[L.s] * .92, th = tw / AR, c = S.ui.corner || 'br', bx = c[1] === 'r' ? x + w - tw - 16 : x + 16; T = list.map((_, i) => [bx, c[0] === 'b' ? y + hh - 16 - th - (n - 1 - i) * (th + 10) : y + 16 + i * (th + 10), tw, th]); hidden = f === 'hide'; pip = true; }
+    else { const tw = Math.min(SIZE[L.s] * .92, w * .26), th = tw / AR, c = S.ui.corner || 'br', bx = c[1] === 'r' ? x + w - tw - 16 : x + 16; T = list.map((_, i) => [bx, c[0] === 'b' ? y + hh - 16 - th - (n - 1 - i) * (th + 10) : y + 16 + i * (th + 10), tw, th]); hidden = f === 'hide'; pip = true; }
     if (watching) { const sH = S.screen && !S.player?.dur ? 62 : 84; strip = [x, y + hh - sH, w, sH]; }
     if (left) { const flip = (b) => b && [W - b[0] - b[2], b[1], b[2], b[3]]; T = T.map(flip); [stage, strip, panel, game] = [stage, strip, panel, game].map(flip); }
     }
-  } else if ((watching || playing) && small) {
-    const h1 = playing ? H * (open ? .5 : .74) : Math.min(W / ar, H * .42), th = Math.min(84, H * .14); if (playing) game = [0, 0, W, h1]; else { stage = [0, 0, W, h1]; strip = [0, h1 + 8, W, 88]; } const y = h1 + (playing ? 8 : 104);
-    T = open ? fit(n, 0, y, W, th) : fit(n, 0, y, W, H - y); if (open) panel = [0, y + th + 8, W, H - y - th - 8];
-  } else if (open && small) { const th = Math.min(110, H * .2); T = fit(n, 0, 0, W, th); panel = [0, th + 8, W, H - th - 8]; }
-  else { const lw = open ? W - GAP - (S.panel === 'games' && S.game ? Math.max(560, W * .5) : Math.min(430, W * .42)) : W; if (open) panel = [lw + GAP, 0, W - lw - GAP, H];
-    if (isPin && n > 1) { const tall = small && H > W, side = tall ? 0 : Math.min(236, lw * .24), low = tall ? 110 : 0, w = Math.min(lw - (side ? side + GAP : 0), (H - (low ? low + GAP : 0)) * AR), hh = w / AR, x = (lw - w - (side ? side + GAP : 0)) / 2, y = tall ? 0 : (H - hh) / 2; T = [[x, y, w, hh], ...(tall ? fit(n - 1, 0, hh + GAP, lw, H - hh - GAP) : fit(n - 1, x + w + GAP, 0, side, H))]; }
-    else if (n === 2 && !(small && H > W)) { const w = Math.min(lw, H * AR), hh = w / AR, x = (lw - w) / 2, y = (H - hh) / 2, pw = Math.max(150, w * .22), c = S.ui.corner || 'br'; T = [[x, y, w, hh], [c[1] === 'r' ? x + w - pw - 18 : x + 18, c[0] === 'b' ? y + hh - pw / AR - 18 : y + 18, pw, pw / AR]]; pip = true; }
+  } else if (watching || playing) {
+    // upright: picture on top, its controls, then faces, and an open panel takes the rest
+    const f = playing && lay().f !== 'hide' ? 'under' : lay().f, bars = drawing ? 134 : playing ? 0 : 96, most = H * (open ? .36 : drawing ? .62 : .5) - (drawing ? 0 : bars * .3); let w = W, hh = playing ? H * (open ? .46 : .7) : W / ar; if (!playing && hh > most) { hh = most; w = hh * ar; }
+    const over = f === 'over' && !playing, none = f === 'hide' || over, row = open && !none ? Math.min(phone ? 92 : 150, H * .15) : 0, rest = H - hh - bars - GAP, fh = none ? 0 : open ? row : rest;
+    let y = f === 'top' && !none ? fh + GAP : none && !open ? Math.max(0, (H - hh - bars) / 2) : 0; const faceY = f === 'top' ? 0 : y + hh + bars + GAP;
+    if (playing) game = [0, y, W, hh]; else if (drawing) { stage = [0, y, W, hh + bars]; sheet = [(W - w) / 2, 44, w, hh]; } else { stage = [(W - w) / 2, y, w, hh]; strip = [0, y + hh + 8, W, 88]; }
+    if (over) { const tw = w * .27, th = tw / AR; T = list.map((_, i) => [(W + w) / 2 - tw - 8 - i * (tw + 6), y + (drawing ? 52 : 8), tw, th]); } else if (none) { T = list.map(() => [0, 0, 1, 1]); hidden = true; } else T = open ? fill(n, 0, faceY, W, fh, .8) : fill(n, 0, faceY, W, fh, 1);
+    if (open) { const py = f === 'top' ? y + hh + bars + GAP : y + hh + bars + (none ? 8 : fh + GAP * 2); panel = [0, py, W, H - py]; if (H - py < 190) { hidden = true; const p2 = Math.max(0, Math.min(py, y + hh + bars + 8)); panel = [0, p2, W, H - p2]; } if (panel[3] < 190) panel = [0, 0, W, H]; }
+  } else if (open && tall) { const th = H < 330 ? 0 : Math.min(phone ? 110 : 190, H * .2); hidden = !th; T = fill(n, 0, 0, W, th || 20, .8); panel = [0, th ? th + 8 : 0, W, H - (th ? th + 8 : 0)]; }
+  else if (open && short && root.hasAttribute('data-typing')) { T = list.map(() => [0, 0, 1, 1]); hidden = true; panel = [0, 0, W, H]; }
+  else { const lw = open ? W - GAP - (S.panel === 'games' && S.game ? Math.min(W * .6, Math.max(560, W * .5)) : Math.min(430, Math.max(short ? 300 : 0, W * .42))) : W; if (open) panel = [lw + GAP, 0, W - lw - GAP, H];
+    if (isPin && n > 1) { const side = tall ? 0 : Math.min(236, lw * .24), low = tall ? 110 : 0, w = Math.min(lw - (side ? side + GAP : 0), (H - (low ? low + GAP : 0)) * AR), hh = w / AR, x = (lw - w - (side ? side + GAP : 0)) / 2, y = tall ? 0 : (H - hh) / 2; T = tall ? [[0, 0, W, Math.min(H - low - GAP, W / .75)], ...fit(n - 1, 0, H - low, W, low)] : [[x, y, w, hh], ...(tall ? fit(n - 1, 0, hh + GAP, lw, H - hh - GAP) : fit(n - 1, x + w + GAP, 0, side, H))]; }
+    else if (tall) T = fill(n, 0, 0, W, H, n < 3 ? .75 : .9);
+    else if (short && !open) T = fill(n, 0, 0, W, H, .9);
+    else if (n === 2) { const w = Math.min(lw, H * AR), hh = w / AR, x = (lw - w) / 2, y = (H - hh) / 2, pw = Math.min(w * .36, Math.max(150, w * .22)), c = S.ui.corner || 'br'; T = [[x, y, w, hh], [c[1] === 'r' ? x + w - pw - 18 : x + 18, c[0] === 'b' ? y + hh - pw / AR - 18 : y + 18, pw, pw / AR]]; pip = true; }
     else T = fit(n, 0, 0, lw, H); }
   if (stage) { const d = devicePixelRatio || 1, on = (n) => Math.round(n * d) / d, [x, y] = stage; stage = [on(x), on(y), on(x + stage[2]) - on(x), on(y + stage[3]) - on(y)]; } // whole screen pixels, or the edge shows a faint line
   const pageBox = drawing ? stage : null; if (drawing) strip = null;
   if (song) {
     const slot = open && S.panel === 'music' && $('#musicSlot');
-    if (slot) { const pad = small ? 15 : 21, w = panel[2] - pad * 2, hh = Math.min(w / AR, innerHeight * .34); slot.style.height = hh + 'px'; stage = [panel[0] + pad, panel[1] + (small ? 63 : 67), w, hh]; }
+    if (slot) { const pad = small ? 15 : 21, w = panel[2] - pad * 2, hh = Math.min(w / AR, innerHeight * .34); slot.style.height = hh + 'px'; stage = [panel[0] + pad, panel[1] + $('.ph', pn).offsetHeight + (small ? 13 : 17), w, hh]; }
     else { ghost = true; stage = [W - 214, H - 120, 214, 120]; } // a song is for listening: its picture stays out of sight until Music is open
     if (S.media.kind === 'file' && S.media.audio) stage = slot ? stage : null;
   }
-  list.forEach((t, i) => { put(t.el, T[i], !hidden); t.el.classList.toggle('pip', pip && (big || t.id === 'me')); t.el.classList.toggle('tiny', T[i][2] < 200); });
+  list.forEach((t, i) => { put(t.el, T[i], !hidden); t.el.classList.toggle('pip', pip && (big || t.id === 'me')); t.el.classList.toggle('tiny', T[i][2] < 200); t.el.classList.toggle('wee', T[i][2] < 112); whole(t); });
   const page = drawing && stage && !song ? stage : drawing ? pageBox : null; if (drawing && !song) { stage = null; strip = null; }
-  put($('#board'), page, page); st.classList.toggle('ghost', ghost); put(st, stage, stage); put(sp_, strip, strip); sp_.classList.toggle('under', !big); put(pn, panel, panel); put(gb, game, game);
+  const bd = $('#board'); bd.classList.toggle('apart', !!sheet); if (sheet) ['x', 'y', 'w', 'h'].forEach((k, i) => bd.style.setProperty('--' + k, sheet[i] + 'px'));
+  put(bd, page, page); st.classList.toggle('ghost', ghost); put(st, stage, stage); put(sp_, strip, strip); sp_.classList.toggle('under', !big); put(pn, panel, panel); put(gb, game, game);
   root.toggleAttribute('data-dock', !!dock); root.toggleAttribute('data-board', drawing); glowBox = big && !playing && !drawing ? stage : null; lightUp(); st.style.zIndex = song ? 6 : 3; play.resize(); wake();
 }
 /* ambient light: the colours at the picture's edge spill softly into the dark around it */
@@ -260,11 +300,17 @@ function setCut(v, c, w, hh) {
   S.ar = to; if (v) layout();
 }
 setInterval(trimBars, 500); $('#shareVideo').addEventListener('resize', trimBars);
-addEventListener('resize', layout);
+// a turned phone settles its size a little late, so the place for pictures is watched itself
+let soon = 0; const again1 = () => { cancelAnimationFrame(soon); soon = requestAnimationFrame(layout); };
+addEventListener('resize', layout); addEventListener('orientationchange', () => { for (const t of [60, 300, 700]) setTimeout(layout, t); }); new ResizeObserver(again1).observe($('#area'));
+if (window.visualViewport) for (const k of ['resize', 'scroll']) visualViewport.addEventListener(k, again1); for (const k of ['focusin', 'focusout']) addEventListener(k, again1);
+$('#area').addEventListener('loadedmetadata', again1, true); $('#area').addEventListener('resize', (e) => e.target.closest?.('.tile') && again1(), true);
+root.toggleAttribute('data-nofull', !document.fullscreenEnabled);
 
 /* ---------- bottom bar ---------- */
 // Few things up front. The rest is one tap away in More.
-const APPS = [['share', 'Share'], ['watch', 'Watch'], ['games', 'Games'], ['chat', 'Chat']];
+const canShare = !!navigator.mediaDevices?.getDisplayMedia; // phones cannot share their screen from a browser
+const APPS = [canShare && ['share', 'Share'], ['watch', 'Watch'], ['games', 'Games'], ['chat', 'Chat']].filter(Boolean);
 const MORE = [['music', 'Music'], ['party', 'Party'], ['board', 'Whiteboard', 'board'], ['photos', 'Photos'], ['notes', 'Notes'], ['looks', 'Camera looks', 'wow'], ['gestures', 'Gestures', 'hand'], ['lay', 'Layout', 'layout'], ['style', 'Settings', 'style']];
 // swaps only the buttons that changed, so nothing else redraws
 function freshen(el, next) {
@@ -454,7 +500,7 @@ document.addEventListener('fullscreenchange', () => { const on = !!document.full
 $('#area').addEventListener('dblclick', (e) => { if (!e.target.closest('button,input,textarea,a,#panel,#strip,#gameBox,#board')) goFull(); });
 { let last = null, at = 0; addEventListener('keydown', (e) => { const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'range'; if (typing || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return; if (e.key === 'f' && e.target !== touch) return goFull(); if (!e.key.startsWith('Arrow') || root.hasAttribute('data-gaming') || e.target.type === 'range' || e.target === touch) return void (last = null); if (last === e.key && Date.now() - at < 380) { last = null; goFull(); } else { last = e.key; at = Date.now(); } }); }
 // everything that used to sit in the top bar, behind your picture
-const mePop = () => pop('me', h('h2', {}, me?.name || 'You'), code && S.home && root.dataset.view === 'room' && h('button.opt', { onclick: () => { shut(); invitePop(); } }, icon('person'), h('b', {}, 'Invite')), h('button.opt', { onclick: () => { shut(); goFull(); } }, icon('full'), h('b', {}, document.fullscreenElement ? 'Leave full screen' : 'Full screen')), h('div.opt.dk', {}, icon(S.dark ? 'moon' : 'sun'), sw('Dark mode', S.dark, () => $('#theme').click())),
+const mePop = () => pop('me', h('h2', {}, me?.name || 'You'), code && S.home && root.dataset.view === 'room' && h('button.opt', { onclick: () => { shut(); invitePop(); } }, icon('person'), h('b', {}, 'Invite')), document.fullscreenEnabled && h('button.opt', { onclick: () => { shut(); goFull(); } }, icon('full'), h('b', {}, document.fullscreenElement ? 'Leave full screen' : 'Full screen')), h('div.opt.dk', {}, icon(S.dark ? 'moon' : 'sun'), sw('Dark mode', S.dark, () => $('#theme').click())),
   h('button.opt', { onclick: () => { shut(); if (root.dataset.view === 'room') { S.setTab = 'you'; openPanel('style'); } else $('#gear').click(); } }, icon('style'), h('b', {}, 'Settings')), h('button.opt', { onclick: () => { shut(); profile(); } }, face(me), h('b', {}, 'Your profile')));
 $('#meBtn').onclick = mePop;
 /* who is here, and who is at the door */
@@ -501,16 +547,16 @@ $('#full').onclick = () => goFull();
 /* ---------- side panel ---------- */
 export function openPanel(k) {
   if (S.panel === 'games' && k !== 'games') renderGame.stop?.();
-  S.panel = k; if (k === 'chat') S.unread = 0; shut(); bar(); setTitle(); if (k) panel(); layout(); if (k === 'chat' && !matchMedia('(pointer:coarse)').matches) toWrite(); if (k === 'music') requestAnimationFrame(layout);
+  S.panel = k; if (k === 'chat') { S.unread = 0; $('#said').replaceChildren(); } shut(); bar(); setTitle(); if (k) panel(); layout(); if (k === 'chat' && !matchMedia('(pointer:coarse)').matches) toWrite(); if (k === 'music') requestAnimationFrame(layout);
 }
 $('#panelClose').onclick = () => openPanel(null);
 const ytId = (s) => s.match(/(?:youtu\.be\/|[?&]v=|\/(?:shorts|embed|live)\/)([\w-]{11})/)?.[1] || (/^[\w-]{11}$/.test(s.trim()) ? s.trim() : null);
 function addForm(mode) {
   const i = h('input', { type: 'url', placeholder: 'Paste a YouTube link', 'aria-label': 'YouTube link' });
   const f = h('input', { type: 'file', accept: mode === 'music' ? 'audio/*,video/*' : 'video/*,audio/*', multiple: true, hidden: true, onchange: () => { for (const x of f.files) { const ref = crypto.randomUUID(); files.set(ref, x); send('add', { kind: 'file', ref, title: x.name.replace(/\.\w+$/, ''), mode, audio: x.type.startsWith('audio') }); } f.value = ''; } });
-  return h('form.fields', { onsubmit: (e) => { e.preventDefault(); const id = ytId(i.value); if (!id) return toast('That does not look like a YouTube link.'); send('add', { kind: 'yt', yt: id, mode }); i.value = ''; } }, h('div.say', {}, i, h('button.go', { 'aria-label': 'Add' }, icon('plus'))), h('button.go.soft', { type: 'button', onclick: () => f.click() }, icon(mode === 'music' ? 'music' : 'watch'), 'Play a file from this laptop'), f);
+  return h('form.fields', { onsubmit: (e) => { e.preventDefault(); const id = ytId(i.value); if (!id) return toast('That does not look like a YouTube link.'); send('add', { kind: 'yt', yt: id, mode }); i.value = ''; } }, h('div.say', {}, i, h('button.go', { 'aria-label': 'Add' }, icon('plus'))), h('button.go.soft', { type: 'button', onclick: () => f.click() }, icon(mode === 'music' ? 'music' : 'watch'), canShare ? 'Play a file from this laptop' : 'Play a file from this device'), f);
 }
-const shareFirst = (what) => S.screen?.by === S.id ? null : h('div.first', {}, h('button.go', { onclick: () => startShare('browser') }, icon('share'), `Share the tab with your ${what}`), h('p.muted', {}, 'Any site, no link needed. Play, pause and seek show up right here.'), h('div.or', {}, 'or play it inside the room'));
+const shareFirst = (what) => S.screen?.by === S.id || !canShare ? null : h('div.first', {}, h('button.go', { onclick: () => startShare('browser') }, icon('share'), `Share the tab with your ${what}`), h('p.muted', {}, 'Any site, no link needed. Play, pause and seek show up right here.'), h('div.or', {}, 'or play it inside the room'));
 const queueList = () => S.queue.length ? h('div', {}, h('b', {}, 'Up next'), S.queue.map((q) => h('div.q', {}, q.kind === 'yt' ? h('img', { src: `https://i.ytimg.com/vi/${q.yt}/mqdefault.jpg`, alt: '', onerror: (e) => (e.target.style.visibility = 'hidden') }) : h('span.ph0', {}, icon(q.audio ? 'music' : 'watch')), h('div.grow', {}, q.title, h('small', {}, 'Added by ' + q.name)), ib('play', 'Play now', () => send('ctl', { do: 'jump', id: q.id })), ib('x', 'Remove', () => send('ctl', { do: 'drop', id: q.id }))))) : null;
 const duckSwitch = () => h('div.row', {}, h('span.grow', {}, 'Lower it while someone talks'), h('button.sw.mini', { role: 'switch', 'aria-label': 'Lower it while someone talks', 'aria-checked': String(S.duck), onclick: (e) => { S.duck = !S.duck; mem.set('duck', S.duck); e.currentTarget.setAttribute('aria-checked', S.duck); } }, h('span.kn')));
 
@@ -643,7 +689,7 @@ function authUi(mode = 'login') {
   } }, V.f(), err, b);
   box1.classList.toggle('wide', !!V.wide); box1.replaceChildren(h('div.who', {}, h('h1', {}, V.t), h('p', {}, V.s)), ...(google && (mode === 'login' || mode === 'signup') ? [googleBtn('Continue with Google'), h('p.or', {}, 'or')] : []), f, h('div.ends', {}, V.end()), ...(temp && mode === 'signup' ? [h('p.warn', {}, 'This server has no permanent storage yet, so accounts are lost when it sleeps. The owner can fix it with DATABASE_URL (see SETUP.md).')] : []));
   if (mode === 'verify') $('.otp', f).addEventListener('input', (e) => { if (e.target.value.replace(/\D/g, '').length === 6) f.requestSubmit(); });
-  if (!still.matches) box1.animate([{ opacity: .4 }, { opacity: 1 }], { duration: 220 }); bar(); setTimeout(() => ([...f.querySelectorAll('input')].find((i) => !i.value) || $('input', f))?.focus(), 60);
+  if (!still.matches) box1.animate([{ opacity: .4 }, { opacity: 1 }], { duration: 220 }); bar(); if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => ([...f.querySelectorAll('input')].find((i) => !i.value) || $('input', f))?.focus(), 60);
 }
 // rooms made on this laptop before accounts existed move into the account
 async function entered(m) {

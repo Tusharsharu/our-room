@@ -1,5 +1,5 @@
 // Keeps one small page in the browser, so there is something to do while a sleeping free host starts up.
-const CACHE = 'our-room-wait-2', KEEP = ['/wait.html', '/wait.js', '/img/bg-night.jpg', '/fonts/inter.woff2', '/icon.svg'];
+const CACHE = 'our-room-wait-3', KEEP = ['/wait.html', '/wait.js', '/img/bg-night.jpg', '/fonts/inter.woff2', '/icon.svg'];
 let ready = 0; // until when the server is known to be up
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(KEEP.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x.startsWith('our-room-wait-') && x !== CACHE).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
